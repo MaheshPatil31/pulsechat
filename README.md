@@ -67,6 +67,61 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 
 *Optimizations applied:* Redis membership caching (`room:members:<roomId>`), embedding `senderUsername` from the verified JWT instead of `.populate('senderId')` on every send, and fire-and-forget `Room.lastMessageAt` updates.
 
+## Deployment
+
+The production deployment uses GitHub, Render, MongoDB Atlas, Upstash Redis, and Vercel:
+
+- **GitHub:** [MaheshPatil31/pulsechat](https://github.com/MaheshPatil31/pulsechat)
+- **Render API:** Node.js web service from `server/`
+- **Vercel frontend:** Vite static site from `client/`
+- **MongoDB:** External MongoDB Atlas database
+- **Redis:** Upstash Redis over a TLS `rediss://` connection
+
+### Render API settings
+
+The repository includes [`render.yaml`](render.yaml) for the API, frontend, and Redis resources. If configuring the API manually, use:
+
+```text
+Root Directory: server
+Build Command: npm ci
+Start Command: npm start
+Health Check Path: /health
+```
+
+Required API environment variables:
+
+```text
+NODE_ENV=production
+CLIENT_URL=https://pulsechat-client-gray.vercel.app
+MONGO_URI=<MongoDB Atlas connection string>
+REDIS_URL=<Upstash rediss:// connection string>
+JWT_ACCESS_SECRET=<strong secret>
+JWT_REFRESH_SECRET=<strong secret>
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+```
+
+Keep secret values in Render environment settings; never commit them to the repository. Upstash requires the TCP/TLS URL in `REDIS_URL`, not the REST URL and token.
+
+### Vercel frontend settings
+
+Import the GitHub repository into Vercel and configure:
+
+```text
+Framework: Vite
+Root Directory: client
+Build Command: npm run build
+Output Directory: dist
+```
+
+Add this production environment variable before deploying:
+
+```text
+VITE_API_URL=https://pulsechat-api.onrender.com
+```
+
+After the Vercel domain is available, set the same URL in Render as `CLIENT_URL`, then redeploy the API so CORS and refresh-cookie authentication work correctly.
+
 ## API Endpoints
 
 | Method | Path | Auth | Description |
