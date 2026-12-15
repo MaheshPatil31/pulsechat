@@ -1,0 +1,65 @@
+const roomService = require('../services/room.service');
+const messageService = require('../services/message.service');
+
+const createRoom = async (req, res, next) => {
+  try {
+    const room = await roomService.createPublicRoom(req.user.id, req.body);
+    res.status(201).json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const listPublic = async (_req, res, next) => {
+  try {
+    const rooms = await roomService.listPublicRooms();
+    res.json({ ok: true, data: { rooms } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const listMine = async (req, res, next) => {
+  try {
+    const [rooms, unreads] = await Promise.all([
+      roomService.listMyRooms(req.user.id),
+      messageService.getUnreadCounts(req.user.id),
+    ]);
+    const enriched = rooms.map((r) => ({
+      ...r,
+      unreadCount: unreads[r._id.toString()] || 0,
+    }));
+    res.json({ ok: true, data: { rooms: enriched } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const createOrGetDm = async (req, res, next) => {
+  try {
+    const room = await roomService.getOrCreateDm(req.user.id, req.body.targetUserId);
+    res.status(200).json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const joinRoom = async (req, res, next) => {
+  try {
+    const room = await roomService.joinRoom(req.user.id, req.params.roomId);
+    res.json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const leaveRoom = async (req, res, next) => {
+  try {
+    const room = await roomService.leaveRoom(req.user.id, req.params.roomId);
+    res.json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = { createRoom, listPublic, listMine, createOrGetDm, joinRoom, leaveRoom };

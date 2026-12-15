@@ -1,0 +1,136 @@
+const Room = require('../models/Room');
+const User = require('../models/User');
+const AppError = require('../utils/AppError');
+
+let cacheRedis = null;
+const MEMBER_CACHE_TTL_SEC = 3600;
+
+const setCacheRedis = (redis) => {
+  cacheRedis = redis;
+};
+
+const memberCacheKey = (roomId) => `room:members:${roomId}`;
+
+const warmMemberCache = async (roomId, memberIds) => {
+  if (!cacheRedis || !memberIds.length) return;
+  const key = memberCacheKey(roomId);
+  await cacheRedis.sadd(key, ...memberIds.map((id) => id.toString()));
+  await cacheRedis.expire(key, MEMBER_CACHE_TTL_SEC);
+};
+
+const createPublicRoom = async (userId, { name }) => {
+  const room = await Room.create({
+    name,
+    type: 'public',
+    createdBy: userId,
+    members: [{ userId, role: 'admin' }],
+  });
+  await warmMemberCache(room._id.toString(), [userId]);
+  return room;
+};
+
+const listPublicRooms = async () => {
+  return Room.find({ type: 'public' })
+    .select('name type createdBy lastMessageAt members createdAt')
+    .sort({ lastMessageAt: -1 })
+    .limit(50)
+    .lean();
+};
+
+const listMyRooms = async (userId) => {
+  return Room.find({ 'members.userId': userId })
+    .populate('members.userId', 'username lastSeenAt')
+    .sort({ lastMessageAt: -1 })
+    .lean();
+};
+
+const getOrCreateDm = async (userId, targetUserId) => {
+  if (userId === targetUserId) {
+    throw new AppError('Cannot create DM with yourself', 400, 'INVALID_DM_TARGET');
+  }
+
+  const target = await User.findById(targetUserId).select('_id');
+  if (!target) {
+    throw new AppError('Target user not found', 404, 'USER_NOT_FOUND');
+  }
+
+  const dmKey = [userId, targetUserId].sort().join('_');
+
+  const room = await Room.findOneAndUpdate(
+    { dmKey },
+    {
+      $setOnInsert: {
+        type: 'dm',
+        dmKey,
+        createdBy: userId,
+        members: [
+          { userId, role: 'member' },
+          { userId: targetUserId, role: 'member' },
+        ],
+      },
+    },
+    { upsert: true, new: true }
+  ).populate('members.userId', 'username lastSeenAt');
+
+  return room;
+};
+
+const joinRoom = async (userId, roomId) => {
+  const room = await Room.findById(roomId);
+  if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
+  if (room.type !== 'public') {
+    throw new AppError('Cannot join a private DM room', 403, 'FORBIDDEN');
+  }
+
+  const alreadyMember = room.members.some((m) => m.userId.toString() === userId);
+  if (!alreadyMember) {
+    room.members.push({ userId, role: 'member' });
+    await room.save();
+  }
+  await warmMemberCache(roomId, [userId]);
+  return room;
+};
+
+const leaveRoom = async (userId, roomId) => {
+  const room = await Room.findById(roomId);
+  if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
+  if (room.type !== 'public') {
+    throw new AppError('Cannot leave a DM room', 400, 'INVALID_OPERATION');
+  }
+
+  room.members = room.members.filter((m) => m.userId.toString() !== userId);
+  await room.save();
+  if (cacheRedis) {
+    await cacheRedis.srem(memberCacheKey(roomId), userId.toString());
+  }
+  return room;
+};
+
+const assertMember = async (userId, roomId) => {
+  if (cacheRedis) {
+    const cached = await cacheRedis.sismember(memberCacheKey(roomId), userId.toString());
+    if (cached === 1) return { _id: roomId };
+  }
+
+  const room = await Room.findOne({ _id: roomId, 'members.userId': userId }).select('_id members');
+  if (!room) {
+    throw new AppError('Not a member of this room', 403, 'NOT_ROOM_MEMBER');
+  }
+
+  await warmMemberCache(
+    roomId,
+    room.members.map((m) => m.userId)
+  );
+  return room;
+};
+
+module.exports = {
+  setCacheRedis,
+  createPublicRoom,
+  listPublicRooms,
+  listMyRooms,
+  getOrCreateDm,
+  joinRoom,
+  leaveRoom,
+  assertMember,
+};
