@@ -1,5 +1,7 @@
 # PulseChat — Production-Style Real-Time Chat
 
+[**Live site → pulsechat-client-gray.vercel.app**](https://pulsechat-client-gray.vercel.app)
+
 A full-stack real-time chat application built with **Node.js, Express, Socket.IO, MongoDB, Redis, and React (Vite + Tailwind)**, designed for horizontal scalability, idempotent message delivery, and clean separation of concerns.
 
 ## Architecture
