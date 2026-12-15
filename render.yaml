@@ -14,7 +14,7 @@ services:
       - key: PORT
         value: 10000
       - key: CLIENT_URL
-        value: https://pulsechat-web.onrender.com
+        value: https://pulsechat-client-gray.vercel.app
       - key: MONGO_URI
         sync: false
       - key: REDIS_URL
