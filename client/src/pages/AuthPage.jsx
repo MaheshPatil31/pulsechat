@@ -28,7 +28,7 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="auth-shell flex min-h-screen items-center justify-center px-4 py-10">
+    <div className="auth-shell flex min-h-[100dvh] items-center justify-center px-4 py-10">
       <div className="w-full max-w-md rounded-[28px] border border-white/10 bg-slate-900/80 p-7 shadow-2xl shadow-indigo-950/30 backdrop-blur-xl sm:p-9">
         <div className="mb-8 flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-400 to-cyan-400 text-lg font-black text-slate-950 shadow-lg shadow-indigo-500/20">P</div>

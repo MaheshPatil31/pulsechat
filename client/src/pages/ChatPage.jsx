@@ -21,6 +21,7 @@ export default function ChatPage() {
   const [typingUsers, setTypingUsers] = useState({});
   const [onlineUsers, setOnlineUsers] = useState({});
   const [connected, setConnected] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const socketRef = useRef(null);
   const activeRoomRef = useRef(null);
@@ -106,6 +107,7 @@ export default function ChatPage() {
 
   const selectRoom = async (room) => {
     setActiveRoom(room);
+    setSidebarOpen(false);
     setTypingUsers({});
     const data = await apiFetch(`/api/rooms/${room._id}/messages?limit=30`);
     setMessages(data.messages);
@@ -235,9 +237,17 @@ export default function ChatPage() {
   const typingList = Object.values(typingUsers);
 
   return (
-    <div className="app-shell flex h-screen overflow-hidden text-slate-100">
+    <div className="app-shell flex h-[100dvh] overflow-hidden text-slate-100">
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setSidebarOpen(false)}
+          className="mobile-sidebar-backdrop"
+        />
+      )}
       {/* Sidebar */}
-      <aside className="chat-sidebar flex w-72 flex-col border-r border-white/10 bg-slate-950/75 backdrop-blur-xl">
+      <aside className={`chat-sidebar flex w-72 flex-col border-r border-white/10 bg-slate-950/75 backdrop-blur-xl ${sidebarOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-header flex items-center justify-between border-b border-white/10 p-4">
           <div className="sidebar-copy flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-400 to-cyan-400 font-black text-slate-950">P</div>
@@ -383,6 +393,15 @@ export default function ChatPage() {
 
       {/* Main chat */}
       <main className="chat-main flex min-w-0 flex-1 flex-col">
+        {!activeRoom && (
+          <div className="mobile-topbar">
+            <button type="button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)} className="mobile-menu-button">
+              ☰
+            </button>
+            <span className="font-semibold text-white">PulseChat</span>
+            <span className={`ml-auto h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          </div>
+        )}
         {!activeRoom ? (
           <div className="flex flex-1 items-center justify-center p-8 text-center">
             <div className="max-w-sm">
@@ -394,14 +413,19 @@ export default function ChatPage() {
         ) : (
           <>
             <header className="chat-main-header flex items-center justify-between border-b border-white/10 bg-slate-950/30 px-6 py-4">
-              <div>
-                <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
-                <div className="mt-0.5 text-xs text-slate-500">
-                  {activeRoom.type === 'public'
-                    ? 'Public room'
-                    : activeRoom.type === 'private'
-                      ? 'Private room'
-                      : 'Direct conversation'}
+              <div className="flex min-w-0 items-center gap-2">
+                <button type="button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)} className="mobile-menu-button mr-2 align-middle">
+                  ☰
+                </button>
+                <div className="min-w-0">
+                  <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">
+                    {activeRoom.type === 'public'
+                      ? 'Public room'
+                      : activeRoom.type === 'private'
+                        ? 'Private room'
+                        : 'Direct conversation'}
+                  </div>
                 </div>
               </div>
               <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>

@@ -36,18 +36,62 @@ button { cursor: pointer; }
   white-space: pre-wrap;
 }
 
+.mobile-topbar,
+.mobile-menu-button,
+.mobile-sidebar-backdrop {
+  display: none;
+}
+
 @media (max-width: 700px) {
-  .chat-sidebar { width: 82px; }
+  .chat-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(86vw, 320px);
+    transform: translateX(-105%);
+    transition: transform 180ms ease;
+    box-shadow: 24px 0 60px rgba(0, 0, 0, .35);
+  }
+  .chat-sidebar.mobile-open { transform: translateX(0); }
+  .mobile-sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: block;
+    background: rgba(2, 6, 23, .7);
+    backdrop-filter: blur(3px);
+  }
+  .mobile-topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 58px;
+    border-bottom: 1px solid rgba(255, 255, 255, .1);
+    padding: 10px 14px;
+    background: rgba(2, 6, 23, .65);
+  }
+  .mobile-menu-button {
+    display: inline-flex;
+    height: 36px;
+    width: 36px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .05);
+    color: #cbd5e1;
+  }
   .chat-sidebar .sidebar-copy,
   .chat-sidebar .sidebar-section,
-  .chat-sidebar .room-form { display: none; }
-  .chat-sidebar .sidebar-header { justify-content: center; padding: 14px 8px; }
-  .chat-sidebar .sidebar-header > div:first-child { display: none; }
-  .chat-sidebar .room-list { padding: 10px 8px; }
-  .chat-sidebar .room-button { justify-content: center; padding: 11px 8px; }
-  .chat-sidebar .room-button > span:first-child { font-size: 0; }
-  .chat-sidebar .room-button > span:first-child::first-letter { font-size: 18px; }
-  .chat-main-header { padding: 14px 16px; }
-  .chat-messages { padding: 18px 14px; }
-  .chat-composer { padding: 12px; }
+  .chat-sidebar .room-form { display: block; }
+  .chat-sidebar .sidebar-header { justify-content: space-between; padding: 14px; }
+  .chat-sidebar .room-list { padding: 12px; }
+  .chat-sidebar .room-button { justify-content: space-between; padding: 12px; }
+  .chat-main-header { gap: 10px; padding: 12px 14px; }
+  .chat-main-header > div:first-child { min-width: 0; }
+  .chat-main-header .font-semibold { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-messages { padding: 16px 12px; }
+  .chat-composer { padding: 10px; }
+  .chat-composer input { min-width: 0; }
+  .chat-composer button { padding-left: 14px; padding-right: 14px; }
 }
