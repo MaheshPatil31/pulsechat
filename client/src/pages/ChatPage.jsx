@@ -241,23 +241,23 @@ export default function ChatPage() {
         </div>
 
         <div className="room-form space-y-2 border-b border-white/10 p-3">
-          <form onSubmit={handleCreateRoom} className="flex gap-2">
+          <form onSubmit={handleCreateRoom} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
             <input
               value={newRoomName}
               onChange={(e) => setNewRoomName(e.target.value)}
               placeholder="Create a room..."
-              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-indigo-400"
+              className="min-w-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-indigo-400"
             />
             <select
               value={newRoomType}
               onChange={(e) => setNewRoomType(e.target.value)}
               aria-label="Room visibility"
-              className="w-24 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-slate-300 outline-none focus:border-indigo-400"
+              className="min-w-0 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-slate-300 outline-none focus:border-indigo-400"
             >
               <option value="public">Public</option>
               <option value="private">Private</option>
             </select>
-            <button title="Create room" className="rounded-xl bg-indigo-500 px-3 py-1.5 text-sm font-medium shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400">
+            <button title="Create room" className="shrink-0 rounded-xl bg-indigo-500 px-3 py-1.5 text-sm font-medium shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400">
               +
             </button>
           </form>
