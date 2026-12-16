@@ -26,6 +26,9 @@ export default function ChatPage() {
   const socketRef = useRef(null);
   const activeRoomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const messagesViewportRef = useRef(null);
+  const messageEndRef = useRef(null);
+  const skipNextAutoScrollRef = useRef(false);
   activeRoomRef.current = activeRoom;
 
   const loadSidebar = async () => {
@@ -123,10 +126,20 @@ export default function ChatPage() {
 
   const loadOlder = async () => {
     if (!activeRoom || !nextCursor) return;
+    const viewport = messagesViewportRef.current;
+    const previousScrollHeight = viewport?.scrollHeight || 0;
+    skipNextAutoScrollRef.current = true;
     const data = await apiFetch(`/api/rooms/${activeRoom._id}/messages?limit=30&cursor=${nextCursor}`);
     setMessages((prev) => [...data.messages, ...prev]);
     setNextCursor(data.nextCursor);
     setHasMore(data.hasMore);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (viewport) {
+          viewport.scrollTop += viewport.scrollHeight - previousScrollHeight;
+        }
+      });
+    });
   };
 
   const handleCreateRoom = async (e) => {
@@ -235,6 +248,14 @@ export default function ChatPage() {
   };
 
   const typingList = Object.values(typingUsers);
+
+  useEffect(() => {
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      return;
+    }
+    messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, typingUsers]);
 
   return (
     <div className="app-shell flex h-[100dvh] overflow-hidden text-slate-100">
@@ -431,7 +452,7 @@ export default function ChatPage() {
               <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>
             </header>
 
-            <div className="chat-messages scrollbar-thin flex-1 space-y-4 overflow-y-auto p-6">
+            <div ref={messagesViewportRef} className="chat-messages scrollbar-thin flex-1 space-y-4 overflow-y-auto p-6">
               {hasMore && (
                 <div className="text-center">
                   <button
@@ -462,6 +483,7 @@ export default function ChatPage() {
                   </div>
                 );
               })}
+              <div ref={messageEndRef} aria-hidden="true" className="h-px" />
             </div>
 
             {typingList.length > 0 && (
