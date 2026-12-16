@@ -16,7 +16,8 @@ export default function ChatPage() {
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomType, setNewRoomType] = useState('public');
   const [privateCode, setPrivateCode] = useState('');
-  const [createdInviteCode, setCreatedInviteCode] = useState('');
+  const [inviteCodes, setInviteCodes] = useState({});
+  const [revealingCode, setRevealingCode] = useState(false);
   const [typingUsers, setTypingUsers] = useState({});
   const [onlineUsers, setOnlineUsers] = useState({});
   const [connected, setConnected] = useState(false);
@@ -135,10 +136,25 @@ export default function ChatPage() {
     });
     setNewRoomName('');
     setNewRoomType('public');
-    setCreatedInviteCode(inviteCode || '');
+    if (inviteCode) {
+      setInviteCodes((prev) => ({ ...prev, [room._id]: inviteCode }));
+    }
     socketRef.current?.emit('room:join', { roomId: room._id });
     await loadSidebar();
     selectRoom(room);
+  };
+
+  const handleRevealInviteCode = async () => {
+    if (!activeRoom || activeRoom.type !== 'private') return;
+    setRevealingCode(true);
+    try {
+      const { inviteCode } = await apiFetch(`/api/rooms/${activeRoom._id}/invite-code`, {
+        method: 'POST',
+      });
+      setInviteCodes((prev) => ({ ...prev, [activeRoom._id]: inviteCode }));
+    } finally {
+      setRevealingCode(false);
+    }
   };
 
   const handleJoinPrivate = async (e) => {
@@ -203,6 +219,8 @@ export default function ChatPage() {
     const other = (room.members || []).find((m) => (m.userId?._id || m.userId) !== user.id);
     return `@ ${other?.userId?.username || 'Direct Message'}`;
   };
+
+  const isRoomOwner = (room) => (room?.createdBy?._id || room?.createdBy) === user.id;
 
   const getReceiptLabel = (msg) => {
     const sender = msg.senderId?._id || msg.senderId;
@@ -272,9 +290,22 @@ export default function ChatPage() {
               Join
             </button>
           </form>
-          {createdInviteCode && (
+          {activeRoom?.type === 'private' && isRoomOwner(activeRoom) && (
             <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
-              Share code: <span className="font-bold tracking-widest">{createdInviteCode}</span>
+              {inviteCodes[activeRoom._id] ? (
+                <>
+                  Share code: <span className="font-bold tracking-widest">{inviteCodes[activeRoom._id]}</span>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRevealInviteCode}
+                  disabled={revealingCode}
+                  className="font-semibold text-amber-200 hover:text-white disabled:opacity-50"
+                >
+                  {revealingCode ? 'Generating code...' : 'Generate new share code'}
+                </button>
+              )}
             </div>
           )}
         </div>

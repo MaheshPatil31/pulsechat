@@ -125,6 +125,22 @@ const joinPrivateRoom = async (userId, code) => {
   return roomObj;
 };
 
+const regenerateInviteCode = async (userId, roomId) => {
+  const room = await Room.findById(roomId);
+  if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
+  if (room.type !== 'private') {
+    throw new AppError('Invite codes are only available for private rooms', 400, 'INVALID_ROOM_TYPE');
+  }
+  if (room.createdBy.toString() !== userId) {
+    throw new AppError('Only the room owner can generate an invite code', 403, 'FORBIDDEN');
+  }
+
+  const inviteCode = createInviteCode();
+  room.inviteCodeHash = hashInviteCode(inviteCode);
+  await room.save();
+  return { inviteCode };
+};
+
 const leaveRoom = async (userId, roomId) => {
   const room = await Room.findById(roomId);
   if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
@@ -171,6 +187,7 @@ module.exports = {
   getOrCreateDm,
   joinRoom,
   joinPrivateRoom,
+  regenerateInviteCode,
   leaveRoom,
   assertMember,
 };

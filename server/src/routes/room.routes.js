@@ -19,6 +19,7 @@ router.get('/', roomController.listMine);
 router.get('/public', roomController.listPublic);
 router.post('/dm', validate(createDmSchema), roomController.createOrGetDm);
 router.post('/join-private', validate(joinPrivateRoomSchema), roomController.joinPrivateRoom);
+router.post('/:roomId/invite-code', validate(roomIdParamSchema), roomController.regenerateInviteCode);
 router.post('/:roomId/join', validate(roomIdParamSchema), roomController.joinRoom);
 router.post('/:roomId/leave', validate(roomIdParamSchema), roomController.leaveRoom);
 router.use('/:roomId/messages', messageRoutes);

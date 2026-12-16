@@ -73,6 +73,17 @@ describe('Rooms API (/api/rooms)', () => {
     expect(createRes.body.data.room.type).toBe('private');
 
     const roomId = createRes.body.data.room._id;
+    const ownerCodeRes = await request(app)
+      .post(`/api/rooms/${roomId}/invite-code`)
+      .set('Authorization', `Bearer ${alice.accessToken}`);
+    expect(ownerCodeRes.status).toBe(200);
+    expect(ownerCodeRes.body.data.inviteCode).toMatch(/^[A-F0-9]{10}$/);
+
+    const nonOwnerCodeRes = await request(app)
+      .post(`/api/rooms/${roomId}/invite-code`)
+      .set('Authorization', `Bearer ${bob.accessToken}`);
+    expect(nonOwnerCodeRes.status).toBe(403);
+
     const publicRes = await request(app)
       .get('/api/rooms/public')
       .set('Authorization', `Bearer ${bob.accessToken}`);
@@ -92,7 +103,7 @@ describe('Rooms API (/api/rooms)', () => {
     const joinRes = await request(app)
       .post('/api/rooms/join-private')
       .set('Authorization', `Bearer ${bob.accessToken}`)
-      .send({ code: createRes.body.data.inviteCode });
+      .send({ code: ownerCodeRes.body.data.inviteCode });
     expect(joinRes.status).toBe(200);
     expect(joinRes.body.data.room._id).toBe(roomId);
     expect(joinRes.body.data.room.members).toHaveLength(2);

@@ -62,6 +62,15 @@ const joinPrivateRoom = async (req, res, next) => {
   }
 };
 
+const regenerateInviteCode = async (req, res, next) => {
+  try {
+    const data = await roomService.regenerateInviteCode(req.user.id, req.params.roomId);
+    res.json({ ok: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const leaveRoom = async (req, res, next) => {
   try {
     const room = await roomService.leaveRoom(req.user.id, req.params.roomId);
@@ -71,4 +80,13 @@ const leaveRoom = async (req, res, next) => {
   }
 };
 
-module.exports = { createRoom, listPublic, listMine, createOrGetDm, joinRoom, joinPrivateRoom, leaveRoom };
+module.exports = {
+  createRoom,
+  listPublic,
+  listMine,
+  createOrGetDm,
+  joinRoom,
+  joinPrivateRoom,
+  regenerateInviteCode,
+  leaveRoom,
+};
