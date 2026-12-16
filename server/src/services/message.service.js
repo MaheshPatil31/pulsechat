@@ -38,7 +38,8 @@ const warmMessageCache = async (messages, roomId) => {
   const key = messageCacheKey(roomId);
   const pipeline = cacheRedis.pipeline();
   pipeline.del(key);
-  pipeline.lpush(key, ...messages.map((message) => JSON.stringify(message)));
+  // Input is newest-first, so append to keep the newest message at the head.
+  pipeline.rpush(key, ...messages.map((message) => JSON.stringify(message)));
   pipeline.ltrim(key, 0, MESSAGE_CACHE_LIMIT - 1);
   pipeline.expire(key, MESSAGE_CACHE_TTL_SEC);
   await pipeline.exec();
