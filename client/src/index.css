@@ -30,6 +30,12 @@ button { cursor: pointer; }
 .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
 .scrollbar-thin::-webkit-scrollbar-thumb { background: #26304a; border-radius: 999px; }
 
+.message-bubble {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
 @media (max-width: 700px) {
   .chat-sidebar { width: 82px; }
   .chat-sidebar .sidebar-copy,

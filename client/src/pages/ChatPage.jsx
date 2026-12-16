@@ -345,7 +345,7 @@ export default function ChatPage() {
                       {m.senderId?.username || 'User'}
                     </div>
                     <div
-                      className={`max-w-md rounded-2xl px-4 py-2 text-sm ${
+                      className={`message-bubble max-w-[min(42rem,85vw)] rounded-2xl px-4 py-2 text-sm ${
                         isMine ? 'rounded-br-md bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-950/20' : 'rounded-bl-md border border-white/10 bg-white/5 text-slate-100'
                       }`}
                     >
