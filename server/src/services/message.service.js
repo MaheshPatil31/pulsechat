@@ -3,6 +3,63 @@ const Message = require('../models/Message');
 const Room = require('../models/Room');
 const roomService = require('./room.service');
 
+// Keep this deliberately small for Upstash's free tier. MongoDB remains the source of truth.
+const MESSAGE_CACHE_LIMIT = 50;
+const MESSAGE_CACHE_TTL_SEC = 10 * 60;
+let cacheRedis = null;
+
+const messageCacheKey = (roomId) => `room:messages:${roomId}`;
+
+const setCacheRedis = (redis) => {
+  cacheRedis = redis;
+};
+
+const invalidateMessageCache = async (roomId) => {
+  if (!cacheRedis) return;
+  try {
+    await cacheRedis.del(messageCacheKey(roomId));
+  } catch {
+    // Cache invalidation is best effort; MongoDB remains authoritative.
+  }
+};
+
+const cacheMessages = async (messages, roomId) => {
+  if (!cacheRedis || !messages.length) return;
+  const key = messageCacheKey(roomId);
+  const pipeline = cacheRedis.pipeline();
+  pipeline.lpush(key, ...messages.map((message) => JSON.stringify(message)));
+  pipeline.ltrim(key, 0, MESSAGE_CACHE_LIMIT - 1);
+  pipeline.expire(key, MESSAGE_CACHE_TTL_SEC);
+  await pipeline.exec();
+};
+
+const warmMessageCache = async (messages, roomId) => {
+  if (!cacheRedis || !messages.length) return;
+  const key = messageCacheKey(roomId);
+  const pipeline = cacheRedis.pipeline();
+  pipeline.del(key);
+  pipeline.lpush(key, ...messages.map((message) => JSON.stringify(message)));
+  pipeline.ltrim(key, 0, MESSAGE_CACHE_LIMIT - 1);
+  pipeline.expire(key, MESSAGE_CACHE_TTL_SEC);
+  await pipeline.exec();
+};
+
+const getCachedMessages = async (roomId, limit) => {
+  if (!cacheRedis || limit > MESSAGE_CACHE_LIMIT) return null;
+  let values;
+  try {
+    values = await cacheRedis.lrange(messageCacheKey(roomId), 0, MESSAGE_CACHE_LIMIT - 1);
+  } catch {
+    return null;
+  }
+  if (!values.length) return null;
+  const parsed = values.map((value) => JSON.parse(value)).slice(0, limit).reverse();
+  // A short cache cannot tell us whether older messages exist, so fall back to MongoDB.
+  if (values.length <= limit) return null;
+  cacheRedis.expire(messageCacheKey(roomId), MESSAGE_CACHE_TTL_SEC).catch(() => {});
+  return { messages: parsed, hasMore: true };
+};
+
 const createMessage = async ({
   roomId,
   senderId,
@@ -37,6 +94,7 @@ const createMessage = async ({
       const populated = await doc.populate('senderId', 'username');
       messageObj = populated.toObject();
     }
+    cacheMessages([messageObj], roomId).catch(() => {});
     return { message: messageObj, deduped: false };
   } catch (err) {
     // Idempotent retry: return existing message if clientMsgId already exists in this room
@@ -55,6 +113,14 @@ const createMessage = async ({
 const getMessages = async ({ userId, roomId, cursor, limit = 30 }) => {
   await roomService.assertMember(userId, roomId);
 
+  if (!cursor) {
+    const cached = await getCachedMessages(roomId, limit);
+    if (cached) {
+      const nextCursor = cached.messages[0]?._id?.toString() || null;
+      return { ...cached, nextCursor };
+    }
+  }
+
   const filter = { roomId };
   if (cursor) {
     filter._id = { $lt: cursor };
@@ -69,6 +135,10 @@ const getMessages = async ({ userId, roomId, cursor, limit = 30 }) => {
   const hasMore = docs.length > limit;
   const page = hasMore ? docs.slice(0, limit) : docs;
   const nextCursor = hasMore ? page[page.length - 1]._id.toString() : null;
+
+  if (!cursor && page.length > 0) {
+    warmMessageCache(page, roomId).catch(() => {});
+  }
 
   return {
     messages: page.reverse(),
@@ -85,6 +155,7 @@ const markDelivered = async ({ userId, roomId, messageIds }) => {
     { _id: { $in: messageIds }, roomId, deliveredTo: { $ne: userId } },
     { $addToSet: { deliveredTo: userId } }
   );
+  await invalidateMessageCache(roomId);
   return messageIds;
 };
 
@@ -116,6 +187,7 @@ const markRead = async ({ userId, roomId, upToMessageId }) => {
         $push: { readBy: { userId, readAt: now } },
       }
     );
+    await invalidateMessageCache(roomId);
   }
 
   return { messageIds, readAt: now };
@@ -141,4 +213,12 @@ const getUnreadCounts = async (userId) => {
   return Object.fromEntries(counts);
 };
 
-module.exports = { createMessage, getMessages, markDelivered, markRead, getUnreadCounts };
+module.exports = {
+  setCacheRedis,
+  invalidateMessageCache,
+  createMessage,
+  getMessages,
+  markDelivered,
+  markRead,
+  getUnreadCounts,
+};

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
@@ -10,23 +11,38 @@ const setCacheRedis = (redis) => {
 };
 
 const memberCacheKey = (roomId) => `room:members:${roomId}`;
+const createInviteCode = () => crypto.randomBytes(5).toString('hex').toUpperCase();
+const hashInviteCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
 
 const warmMemberCache = async (roomId, memberIds) => {
   if (!cacheRedis || !memberIds.length) return;
   const key = memberCacheKey(roomId);
-  await cacheRedis.sadd(key, ...memberIds.map((id) => id.toString()));
-  await cacheRedis.expire(key, MEMBER_CACHE_TTL_SEC);
+  try {
+    await cacheRedis.sadd(key, ...memberIds.map((id) => id.toString()));
+    await cacheRedis.expire(key, MEMBER_CACHE_TTL_SEC);
+  } catch {
+    // Redis is an optimization; MongoDB remains authoritative.
+  }
 };
 
-const createPublicRoom = async (userId, { name }) => {
+const createRoom = async (userId, { name, type = 'public' }) => {
+  const inviteCode = type === 'private' ? createInviteCode() : null;
   const room = await Room.create({
     name,
-    type: 'public',
+    type,
+    ...(inviteCode ? { inviteCodeHash: hashInviteCode(inviteCode) } : {}),
     createdBy: userId,
     members: [{ userId, role: 'admin' }],
   });
   await warmMemberCache(room._id.toString(), [userId]);
-  return room;
+  const roomObj = room.toObject();
+  delete roomObj.inviteCodeHash;
+  return { room: roomObj, inviteCode };
+};
+
+const createPublicRoom = async (userId, payload) => {
+  const result = await createRoom(userId, { ...payload, type: 'public' });
+  return result.room;
 };
 
 const listPublicRooms = async () => {
@@ -91,6 +107,24 @@ const joinRoom = async (userId, roomId) => {
   return room;
 };
 
+const joinPrivateRoom = async (userId, code) => {
+  const room = await Room.findOne({
+    type: 'private',
+    inviteCodeHash: hashInviteCode(code),
+  }).select('+inviteCodeHash');
+  if (!room) throw new AppError('Invalid private room code', 404, 'INVALID_ROOM_CODE');
+
+  const alreadyMember = room.members.some((m) => m.userId.toString() === userId);
+  if (!alreadyMember) {
+    room.members.push({ userId, role: 'member' });
+    await room.save();
+  }
+  await warmMemberCache(room._id.toString(), room.members.map((m) => m.userId));
+  const roomObj = room.toObject();
+  delete roomObj.inviteCodeHash;
+  return roomObj;
+};
+
 const leaveRoom = async (userId, roomId) => {
   const room = await Room.findById(roomId);
   if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
@@ -108,8 +142,12 @@ const leaveRoom = async (userId, roomId) => {
 
 const assertMember = async (userId, roomId) => {
   if (cacheRedis) {
-    const cached = await cacheRedis.sismember(memberCacheKey(roomId), userId.toString());
-    if (cached === 1) return { _id: roomId };
+    try {
+      const cached = await cacheRedis.sismember(memberCacheKey(roomId), userId.toString());
+      if (cached === 1) return { _id: roomId };
+    } catch {
+      // Fall through to the durable MongoDB membership check.
+    }
   }
 
   const room = await Room.findOne({ _id: roomId, 'members.userId': userId }).select('_id members');
@@ -126,11 +164,13 @@ const assertMember = async (userId, roomId) => {
 
 module.exports = {
   setCacheRedis,
+  createRoom,
   createPublicRoom,
   listPublicRooms,
   listMyRooms,
   getOrCreateDm,
   joinRoom,
+  joinPrivateRoom,
   leaveRoom,
   assertMember,
 };

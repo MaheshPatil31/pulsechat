@@ -22,6 +22,7 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
 
   const redis = redisClient || createRedisClient();
   roomService.setCacheRedis(redis);
+  messageService.setCacheRedis(redis);
   const presence = new PresenceService(redis);
   const msgLimiter = createRateLimiter(redis, { windowMs: 10000, max: 20 });
 

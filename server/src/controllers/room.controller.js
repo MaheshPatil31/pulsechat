@@ -3,8 +3,8 @@ const messageService = require('../services/message.service');
 
 const createRoom = async (req, res, next) => {
   try {
-    const room = await roomService.createPublicRoom(req.user.id, req.body);
-    res.status(201).json({ ok: true, data: { room } });
+    const data = await roomService.createRoom(req.user.id, req.body);
+    res.status(201).json({ ok: true, data });
   } catch (err) {
     next(err);
   }
@@ -53,6 +53,15 @@ const joinRoom = async (req, res, next) => {
   }
 };
 
+const joinPrivateRoom = async (req, res, next) => {
+  try {
+    const room = await roomService.joinPrivateRoom(req.user.id, req.body.code);
+    res.json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const leaveRoom = async (req, res, next) => {
   try {
     const room = await roomService.leaveRoom(req.user.id, req.params.roomId);
@@ -62,4 +71,4 @@ const leaveRoom = async (req, res, next) => {
   }
 };
 
-module.exports = { createRoom, listPublic, listMine, createOrGetDm, joinRoom, leaveRoom };
+module.exports = { createRoom, listPublic, listMine, createOrGetDm, joinRoom, joinPrivateRoom, leaveRoom };

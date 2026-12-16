@@ -20,8 +20,14 @@ const roomSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['public', 'dm'],
+      enum: ['public', 'private', 'dm'],
       required: true,
+    },
+    inviteCodeHash: {
+      type: String,
+      select: false,
+      unique: true,
+      sparse: true,
     },
     dmKey: {
       type: String,

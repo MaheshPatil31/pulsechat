@@ -59,4 +59,42 @@ describe('Rooms API (/api/rooms)', () => {
     expect(dm2.status).toBe(200);
     expect(dm2.body.data.room._id).toBe(dm1.body.data.room._id);
   });
+
+  it('protects private rooms with an invite code', async () => {
+    const alice = await registerUser('alice_private', 'alice_private@example.com');
+    const bob = await registerUser('bob_private', 'bob_private@example.com');
+
+    const createRes = await request(app)
+      .post('/api/rooms')
+      .set('Authorization', `Bearer ${alice.accessToken}`)
+      .send({ name: 'secret', type: 'private' });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.data.inviteCode).toMatch(/^[A-F0-9]{10}$/);
+    expect(createRes.body.data.room.type).toBe('private');
+
+    const roomId = createRes.body.data.room._id;
+    const publicRes = await request(app)
+      .get('/api/rooms/public')
+      .set('Authorization', `Bearer ${bob.accessToken}`);
+    expect(publicRes.body.data.rooms).toHaveLength(0);
+
+    const blockedRes = await request(app)
+      .get(`/api/rooms/${roomId}/messages`)
+      .set('Authorization', `Bearer ${bob.accessToken}`);
+    expect(blockedRes.status).toBe(403);
+
+    const invalidRes = await request(app)
+      .post('/api/rooms/join-private')
+      .set('Authorization', `Bearer ${bob.accessToken}`)
+      .send({ code: 'WRONGCODE' });
+    expect(invalidRes.status).toBe(404);
+
+    const joinRes = await request(app)
+      .post('/api/rooms/join-private')
+      .set('Authorization', `Bearer ${bob.accessToken}`)
+      .send({ code: createRes.body.data.inviteCode });
+    expect(joinRes.status).toBe(200);
+    expect(joinRes.body.data.room._id).toBe(roomId);
+    expect(joinRes.body.data.room.members).toHaveLength(2);
+  });
 });

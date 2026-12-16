@@ -14,6 +14,9 @@ export default function ChatPage() {
   const [hasMore, setHasMore] = useState(false);
   const [text, setText] = useState('');
   const [newRoomName, setNewRoomName] = useState('');
+  const [newRoomType, setNewRoomType] = useState('public');
+  const [privateCode, setPrivateCode] = useState('');
+  const [createdInviteCode, setCreatedInviteCode] = useState('');
   const [typingUsers, setTypingUsers] = useState({});
   const [onlineUsers, setOnlineUsers] = useState({});
   const [connected, setConnected] = useState(false);
@@ -126,11 +129,26 @@ export default function ChatPage() {
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     if (!newRoomName.trim()) return;
-    const { room } = await apiFetch('/api/rooms', {
+    const { room, inviteCode } = await apiFetch('/api/rooms', {
       method: 'POST',
-      body: JSON.stringify({ name: newRoomName.trim() }),
+      body: JSON.stringify({ name: newRoomName.trim(), type: newRoomType }),
     });
     setNewRoomName('');
+    setNewRoomType('public');
+    setCreatedInviteCode(inviteCode || '');
+    socketRef.current?.emit('room:join', { roomId: room._id });
+    await loadSidebar();
+    selectRoom(room);
+  };
+
+  const handleJoinPrivate = async (e) => {
+    e.preventDefault();
+    if (!privateCode.trim()) return;
+    const { room } = await apiFetch('/api/rooms/join-private', {
+      method: 'POST',
+      body: JSON.stringify({ code: privateCode.trim() }),
+    });
+    setPrivateCode('');
     socketRef.current?.emit('room:join', { roomId: room._id });
     await loadSidebar();
     selectRoom(room);
@@ -181,6 +199,7 @@ export default function ChatPage() {
 
   const getRoomLabel = (room) => {
     if (room.type === 'public') return `# ${room.name}`;
+    if (room.type === 'private') return `🔒 ${room.name}`;
     const other = (room.members || []).find((m) => (m.userId?._id || m.userId) !== user.id);
     return `@ ${other?.userId?.username || 'Direct Message'}`;
   };
@@ -221,17 +240,44 @@ export default function ChatPage() {
           </button>
         </div>
 
-        <form onSubmit={handleCreateRoom} className="room-form flex gap-2 border-b border-white/10 p-3">
-          <input
-            value={newRoomName}
-            onChange={(e) => setNewRoomName(e.target.value)}
-            placeholder="New public room..."
-            className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-indigo-400"
-          />
-          <button title="Create room" className="rounded-xl bg-indigo-500 px-3 py-1.5 text-sm font-medium shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400">
-            +
-          </button>
-        </form>
+        <div className="room-form space-y-2 border-b border-white/10 p-3">
+          <form onSubmit={handleCreateRoom} className="flex gap-2">
+            <input
+              value={newRoomName}
+              onChange={(e) => setNewRoomName(e.target.value)}
+              placeholder="Create a room..."
+              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-indigo-400"
+            />
+            <select
+              value={newRoomType}
+              onChange={(e) => setNewRoomType(e.target.value)}
+              aria-label="Room visibility"
+              className="w-24 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-slate-300 outline-none focus:border-indigo-400"
+            >
+              <option value="public">Public</option>
+              <option value="private">Private</option>
+            </select>
+            <button title="Create room" className="rounded-xl bg-indigo-500 px-3 py-1.5 text-sm font-medium shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400">
+              +
+            </button>
+          </form>
+          <form onSubmit={handleJoinPrivate} className="flex gap-2">
+            <input
+              value={privateCode}
+              onChange={(e) => setPrivateCode(e.target.value.toUpperCase())}
+              placeholder="Private room code"
+              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs tracking-wider text-white outline-none placeholder:tracking-normal placeholder:text-slate-600 focus:border-cyan-400"
+            />
+            <button className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-[11px] font-semibold text-cyan-300 transition hover:bg-cyan-400/20">
+              Join
+            </button>
+          </form>
+          {createdInviteCode && (
+            <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+              Share code: <span className="font-bold tracking-widest">{createdInviteCode}</span>
+            </div>
+          )}
+        </div>
 
         <div className="room-list scrollbar-thin flex-1 space-y-5 overflow-y-auto p-3">
           <div>
@@ -319,7 +365,13 @@ export default function ChatPage() {
             <header className="chat-main-header flex items-center justify-between border-b border-white/10 bg-slate-950/30 px-6 py-4">
               <div>
                 <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
-                <div className="mt-0.5 text-xs text-slate-500">{activeRoom.type === 'public' ? 'Public room' : 'Direct conversation'}</div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {activeRoom.type === 'public'
+                    ? 'Public room'
+                    : activeRoom.type === 'private'
+                      ? 'Private room'
+                      : 'Direct conversation'}
+                </div>
               </div>
               <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>
             </header>

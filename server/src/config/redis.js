@@ -2,7 +2,7 @@ const Redis = require('ioredis');
 const env = require('./env');
 
 const createRedisClient = () => {
-  if (env.NODE_ENV === 'test' && !process.env.REDIS_URL) {
+  if (env.NODE_ENV === 'test' && process.env.USE_REAL_REDIS_IN_TEST !== 'true') {
     const RedisMock = require('ioredis-mock');
     return new RedisMock();
   }

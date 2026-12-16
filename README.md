@@ -21,7 +21,9 @@ flowchart LR
 ## Features
 - **Auth:** JWT access + rotating refresh tokens (SHA-256 hashed in DB, reuse detection), bcrypt password hashing, protected routes, and Socket.IO handshake JWT verification.
 - **Rooms & 1:1 DMs:** Public rooms (create, list, join, leave) and atomic 1:1 DMs using a unique sparse `dmKey`.
+- **Private Rooms:** Invite-only rooms with hashed one-time display codes; membership is required before joining the Socket.IO room or reading history.
 - **Real-Time Messaging:** Instant delivery with acks, MongoDB persistence, and cursor-based pagination (`_id < cursor`).
+- **Redis Hot Cache:** The latest 50 messages per room are cached for 10 minutes to reduce repeated MongoDB reads while keeping MongoDB as the durable source of truth.
 - **Presence & Typing:** Redis-backed multi-socket online/offline tracking, `lastSeenAt`, typing indicators, and per-room unread counts.
 - **Delivery States:** Sent, delivered (`message:delivered`), and read (`message:read`) receipts.
 - **Horizontal Scaling:** `@socket.io/redis-adapter` + Nginx `ip_hash` across 2+ app instances.
@@ -104,6 +106,8 @@ JWT_REFRESH_EXPIRES_IN=7d
 ```
 
 Keep secret values in Render environment settings; never commit them to the repository. Upstash requires the TCP/TLS URL in `REDIS_URL`, not the REST URL and token.
+
+The Redis message cache is intentionally capped at 50 messages per room with a 10-minute TTL to stay friendly to Upstash's free tier. Cache entries are invalidated when delivery or read receipts change, and the app falls back to MongoDB if Redis is unavailable.
 
 ### Vercel frontend settings
 
