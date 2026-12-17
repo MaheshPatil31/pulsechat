@@ -538,11 +538,13 @@ export default function ChatPage() {
               )}
             </div>
 
-            {typingList.length > 0 && (
-              <div className="px-6 py-1 text-xs italic text-slate-400">
-                {typingList.join(', ')} {typingList.length === 1 ? 'is' : 'are'} typing...
-              </div>
-            )}
+            <div className="typing-indicator px-6 py-1 text-xs italic text-slate-400" aria-live="polite">
+              {typingList.length > 0 && (
+                <span>
+                  {typingList.join(', ')} {typingList.length === 1 ? 'is' : 'are'} typing...
+                </span>
+              )}
+            </div>
 
             <form onSubmit={handleSend} className="chat-composer flex gap-2 border-t border-white/10 bg-slate-950/40 p-4">
               <input

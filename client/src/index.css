@@ -38,6 +38,12 @@ button { cursor: pointer; }
 
 .chat-messages { overscroll-behavior: contain; }
 
+.typing-indicator {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+}
+
 .mobile-topbar,
 .mobile-menu-button,
 .mobile-sidebar-backdrop {
