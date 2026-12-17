@@ -19,6 +19,12 @@ const inviteEphemeralSchema = z.object({
   }),
 });
 
+const joinEphemeralByCodeSchema = z.object({
+  body: z.object({
+    code: z.string().trim().min(4, 'Invite code is required').max(16),
+  }),
+});
+
 const ephemeralSendPayloadSchema = z.object({
   roomId: z.string().min(6),
   content: z.string().trim().min(1, 'Message cannot be empty').max(2000),
@@ -28,5 +34,6 @@ const ephemeralSendPayloadSchema = z.object({
 module.exports = {
   createEphemeralRoomSchema,
   inviteEphemeralSchema,
+  joinEphemeralByCodeSchema,
   ephemeralSendPayloadSchema,
 };

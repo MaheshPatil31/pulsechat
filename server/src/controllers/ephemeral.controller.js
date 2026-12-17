@@ -35,6 +35,15 @@ const invite = async (req, res, next) => {
   }
 };
 
+const joinByCode = async (req, res, next) => {
+  try {
+    const room = await ephemeralService.joinByCode(req.user.id, req.body.code);
+    res.json({ ok: true, data: { room } });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const getMessages = async (req, res, next) => {
   try {
     const data = await ephemeralService.getMessages(req.user.id, req.params.roomId);
@@ -44,4 +53,4 @@ const getMessages = async (req, res, next) => {
   }
 };
 
-module.exports = { createRoom, listMine, invite, getMessages };
+module.exports = { createRoom, listMine, invite, joinByCode, getMessages };

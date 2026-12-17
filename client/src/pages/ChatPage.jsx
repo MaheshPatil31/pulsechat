@@ -19,6 +19,7 @@ export default function ChatPage() {
   const [privateCode, setPrivateCode] = useState('');
   const [ephName, setEphName] = useState('');
   const [ephTtl, setEphTtl] = useState(3);
+  const [ephCode, setEphCode] = useState('');
   const [nowMs, setNowMs] = useState(Date.now());
   const [inviteCodes, setInviteCodes] = useState({});
   const [revealingCode, setRevealingCode] = useState(false);
@@ -295,6 +296,19 @@ export default function ChatPage() {
     });
   };
 
+  const handleJoinEphemeral = async (e) => {
+    e.preventDefault();
+    if (!ephCode.trim()) return;
+    const { room } = await apiFetch('/api/ephemeral/join', {
+      method: 'POST',
+      body: JSON.stringify({ code: ephCode.trim() }),
+    });
+    setEphCode('');
+    socketRef.current?.emit('ephemeral:join', { roomId: room._id });
+    setEphemeralRooms((prev) => (prev.some((r) => r._id === room._id) ? prev : [...prev, room]));
+    selectRoom(room);
+  };
+
   const formatCountdown = (expiresAt) => {
     const sec = Math.max(0, Math.floor((expiresAt - nowMs) / 1000));
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -457,6 +471,17 @@ export default function ChatPage() {
               ⏱
             </button>
           </form>
+          <form onSubmit={handleJoinEphemeral} className="flex gap-2">
+            <input
+              value={ephCode}
+              onChange={(e) => setEphCode(e.target.value.toUpperCase())}
+              placeholder="Ephemeral room code"
+              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs tracking-wider text-white outline-none placeholder:tracking-normal placeholder:text-slate-600 focus:border-amber-400"
+            />
+            <button className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-400/20">
+              Join
+            </button>
+          </form>
           {activeRoom?.type === 'private' && isRoomOwner(activeRoom) && (
             <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
               {inviteCodes[activeRoom._id] ? (
@@ -612,7 +637,12 @@ export default function ChatPage() {
                 </div>
               </div>
               {activeRoom.type === 'ephemeral' ? (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeRoom.inviteCode && (
+                    <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-2.5 py-1 text-[11px] text-amber-200">
+                      Code: <span className="font-bold tracking-widest">{activeRoom.inviteCode}</span>
+                    </div>
+                  )}
                   <select
                     defaultValue=""
                     onChange={(e) => {

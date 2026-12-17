@@ -55,7 +55,17 @@ describe('Ephemeral Private Rooms (Redis TTL)', () => {
     expect(createRes.status).toBe(201);
     const room = createRes.body.data.room;
     expect(room.ttlMinutes).toBe(3);
+    expect(room.inviteCode).toMatch(/^[A-Z0-9]{6}$/);
     expect(room.expiresAt).toBeGreaterThan(Date.now());
+
+    // Carol joins using the invite code
+    const carol = await registerUser('carol_eph', 'carol_eph@example.com');
+    const joinRes = await request(app)
+      .post('/api/ephemeral/join')
+      .set('Authorization', `Bearer ${carol.accessToken}`)
+      .send({ code: room.inviteCode.toLowerCase() });
+    expect(joinRes.status).toBe(200);
+    expect(joinRes.body.data.room._id).toBe(room._id);
 
     // Invite Bob
     const invRes = await request(app)

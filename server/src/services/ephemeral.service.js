@@ -19,11 +19,17 @@ const roomKey = (roomId) => `ephemeral:room:${roomId}`;
 const membersKey = (roomId) => `ephemeral:members:${roomId}`;
 const msgsKey = (roomId) => `ephemeral:msgs:${roomId}`;
 const userRoomsKey = (userId) => `ephemeral:user_rooms:${userId}`;
+const codeKey = (code) => `ephemeral:code:${code}`;
 const dedupKey = (roomId, clientMsgId) => `ephemeral:dedup:${roomId}:${clientMsgId}`;
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const generateInviteCode = () =>
+  Array.from({ length: 6 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
 
 const createRoom = async (userId, { name, ttlMinutes, memberIds = [] }) => {
   const r = getRedis();
   const roomId = crypto.randomBytes(12).toString('hex');
+  const inviteCode = generateInviteCode();
   const now = Date.now();
   const expiresAt = now + ttlMinutes * 60 * 1000;
   const expireAtSec = Math.floor(expiresAt / 1000);
@@ -36,10 +42,13 @@ const createRoom = async (userId, { name, ttlMinutes, memberIds = [] }) => {
     name,
     type: 'ephemeral',
     createdBy: userId,
+    inviteCode,
     ttlMinutes: String(ttlMinutes),
     expiresAt: String(expiresAt),
   });
   pipeline.expireat(roomKey(roomId), expireAtSec);
+  pipeline.set(codeKey(inviteCode), roomId);
+  pipeline.expireat(codeKey(inviteCode), expireAtSec);
   pipeline.sadd(membersKey(roomId), ...uniqueMembers);
   pipeline.expireat(membersKey(roomId), expireAtSec);
   for (const mId of uniqueMembers) {
@@ -52,6 +61,7 @@ const createRoom = async (userId, { name, ttlMinutes, memberIds = [] }) => {
     name,
     type: 'ephemeral',
     createdBy: userId,
+    inviteCode,
     ttlMinutes,
     expiresAt,
     members: uniqueMembers,
@@ -76,6 +86,7 @@ const listMyRooms = async (userId) => {
         name: data.name,
         type: 'ephemeral',
         createdBy: data.createdBy,
+        ...(data.createdBy === userId && data.inviteCode ? { inviteCode: data.inviteCode } : {}),
         ttlMinutes: Number(data.ttlMinutes),
         expiresAt: Number(data.expiresAt),
       });
@@ -120,6 +131,34 @@ const inviteMember = async (userId, roomId, targetUserId) => {
   await r.sadd(userRoomsKey(targetUserId), roomId);
 
   return room;
+};
+
+const joinByCode = async (userId, rawCode) => {
+  const r = getRedis();
+  const code = rawCode.trim().toUpperCase();
+  const roomId = await r.get(codeKey(code));
+  if (!roomId) {
+    throw new AppError('Invalid or expired ephemeral room code', 404, 'ROOM_EXPIRED');
+  }
+
+  const data = await r.hgetall(roomKey(roomId));
+  if (!data || !data._id || Number(data.expiresAt) <= Date.now()) {
+    throw new AppError('Ephemeral room expired or not found', 404, 'ROOM_EXPIRED');
+  }
+
+  const expireAtSec = Math.floor(Number(data.expiresAt) / 1000);
+  await r.sadd(membersKey(roomId), userId);
+  await r.expireat(membersKey(roomId), expireAtSec);
+  await r.sadd(userRoomsKey(userId), roomId);
+
+  return {
+    _id: data._id,
+    name: data.name,
+    type: 'ephemeral',
+    createdBy: data.createdBy,
+    ttlMinutes: Number(data.ttlMinutes),
+    expiresAt: Number(data.expiresAt),
+  };
 };
 
 const createMessage = async ({ roomId, senderId, senderUsername, content, clientMsgId }) => {
@@ -175,6 +214,7 @@ module.exports = {
   listMyRooms,
   assertMember,
   inviteMember,
+  joinByCode,
   createMessage,
   getMessages,
 };
