@@ -19,6 +19,7 @@ const getArg = (name, fallback) => {
 const BASE_URL = getArg('url', 'http://localhost:4000');
 const NUM_CLIENTS = Number(getArg('clients', 50));
 const MSGS_PER_CLIENT = Number(getArg('messages', 20));
+const MODE = getArg('mode', 'mongo'); // 'mongo' | 'ephemeral'
 
 async function api(path, method = 'GET', body, token) {
   const res = await fetch(`${BASE_URL}${path}`, {
@@ -41,8 +42,20 @@ async function main() {
     email: `loadhost_${runId}@example.com`,
     password: 'password123',
   });
-  const { room } = await api('/api/rooms', 'POST', { name: `load_${runId}` }, host.accessToken);
-  const roomId = room._id;
+
+  let roomId;
+  if (MODE === 'ephemeral') {
+    const { room } = await api(
+      '/api/ephemeral',
+      'POST',
+      { name: `load_eph_${runId}`, ttlMinutes: 3 },
+      host.accessToken
+    );
+    roomId = room._id;
+  } else {
+    const { room } = await api('/api/rooms', 'POST', { name: `load_${runId}` }, host.accessToken);
+    roomId = room._id;
+  }
 
   const users = await Promise.all(
     Array.from({ length: NUM_CLIENTS }, async (_, i) => {
@@ -51,7 +64,11 @@ async function main() {
         email: `load_${runId}_${i}@example.com`,
         password: 'password123',
       });
-      await api(`/api/rooms/${roomId}/join`, 'POST', {}, u.accessToken);
+      if (MODE === 'ephemeral') {
+        await api(`/api/ephemeral/${roomId}/invite`, 'POST', { targetUserId: u.user.id }, host.accessToken);
+      } else {
+        await api(`/api/rooms/${roomId}/join`, 'POST', {}, u.accessToken);
+      }
       return u;
     })
   );
@@ -72,13 +89,14 @@ async function main() {
   let errors = 0;
   const start = performance.now();
 
+  const sendEvent = MODE === 'ephemeral' ? 'ephemeral:send' : 'message:send';
   await Promise.all(
     sockets.map(async (s, idx) => {
       for (let m = 0; m < MSGS_PER_CLIENT; m += 1) {
         const t0 = performance.now();
         await new Promise((resolve) => {
           s.emit(
-            'message:send',
+            sendEvent,
             { roomId, content: `load ${idx}-${m}`, clientMsgId: `lt-${runId}-${idx}-${m}` },
             (ack) => {
               if (ack?.ok) {
@@ -100,7 +118,7 @@ async function main() {
   const p95 = latencies[Math.floor(latencies.length * 0.95)] || 0;
   const avg = latencies.reduce((a, b) => a + b, 0) / (latencies.length || 1);
 
-  console.log('--- Load Test Results ---');
+  console.log(`--- Load Test Results (${MODE}) ---`);
   console.log(`Concurrent sockets : ${NUM_CLIENTS}`);
   console.log(`Total sent/acked   : ${acked} (errors/rate-limited: ${errors})`);
   console.log(`Duration           : ${elapsedSec.toFixed(2)} s`);

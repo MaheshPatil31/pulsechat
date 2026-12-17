@@ -6,6 +6,7 @@ const env = require('./config/env');
 const authRoutes = require('./routes/auth.routes');
 const roomRoutes = require('./routes/room.routes');
 const userRoutes = require('./routes/user.routes');
+const ephemeralRoutes = require('./routes/ephemeral.routes');
 const errorHandler = require('./middleware/errorHandler');
 const AppError = require('./utils/AppError');
 
@@ -23,6 +24,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/ephemeral', ephemeralRoutes);
 
 app.use((_req, _res, next) => {
   next(new AppError('Route not found', 404, 'NOT_FOUND'));

@@ -3,10 +3,12 @@ const env = require('../config/env');
 const { verifyAccessToken } = require('../utils/jwt');
 const roomService = require('../services/room.service');
 const messageService = require('../services/message.service');
+const ephemeralService = require('../services/ephemeral.service');
 const PresenceService = require('../services/presence.service');
 const createRateLimiter = require('../middleware/rateLimiter');
 const { createRedisClient } = require('../config/redis');
 const { sendMessagePayloadSchema } = require('../validators/message.validator');
+const { ephemeralSendPayloadSchema } = require('../validators/ephemeral.validator');
 
 const initSocket = (httpServer, { adapter, redisClient } = {}) => {
   const io = new Server(httpServer, {
@@ -22,7 +24,7 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
 
   const redis = redisClient || createRedisClient();
   roomService.setCacheRedis(redis);
-  messageService.setCacheRedis(redis);
+  ephemeralService.setRedis(redis);
   const presence = new PresenceService(redis);
   const msgLimiter = createRateLimiter(redis, { windowMs: 10000, max: 20 });
 
@@ -63,6 +65,59 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
     socket.on('room:leave', async ({ roomId } = {}, ack) => {
       await socket.leave(`room:${roomId}`);
       if (typeof ack === 'function') ack({ ok: true });
+    });
+
+    socket.on('ephemeral:join', async ({ roomId } = {}, ack) => {
+      try {
+        await ephemeralService.assertMember(userId, roomId);
+        await socket.join(`ephemeral:${roomId}`);
+        if (typeof ack === 'function') ack({ ok: true });
+      } catch (err) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: { code: err.code || 'FORBIDDEN', message: err.message } });
+        }
+      }
+    });
+
+    socket.on('ephemeral:send', async (rawPayload, ack) => {
+      const parsed = ephemeralSendPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join(', ');
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: { code: 'VALIDATION_ERROR', message: msg } });
+        }
+        return;
+      }
+
+      try {
+        const allowed = await msgLimiter.check(`msg:${userId}`);
+        if (!allowed) {
+          if (typeof ack === 'function') {
+            ack({
+              ok: false,
+              error: { code: 'RATE_LIMITED', message: 'Too many messages, slow down' },
+            });
+          }
+          return;
+        }
+
+        const { message, deduped } = await ephemeralService.createMessage({
+          ...parsed.data,
+          senderId: userId,
+          senderUsername: username,
+        });
+
+        if (!deduped) {
+          io.to(`ephemeral:${parsed.data.roomId}`).emit('ephemeral:new', { message });
+        }
+        if (typeof ack === 'function') {
+          ack({ ok: true, message, deduped });
+        }
+      } catch (err) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: { code: err.code || 'INTERNAL_ERROR', message: err.message } });
+        }
+      }
     });
 
     socket.on('message:send', async (rawPayload, ack) => {
@@ -185,8 +240,12 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
     // Run async room auto-join and presence broadcast after listeners are attached
     (async () => {
       try {
-        const myRooms = await roomService.listMyRooms(userId);
+        const [myRooms, myEphemeral] = await Promise.all([
+          roomService.listMyRooms(userId),
+          ephemeralService.listMyRooms(userId),
+        ]);
         myRooms.forEach((r) => socket.join(`room:${r._id.toString()}`));
+        myEphemeral.forEach((r) => socket.join(`ephemeral:${r._id}`));
         const becameOnline = await presence.userConnected(userId, socket.id);
         if (becameOnline) {
           myRooms.forEach((r) => {

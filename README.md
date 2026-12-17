@@ -71,6 +71,15 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 
 *Optimizations applied:* Redis membership caching (`room:members:<roomId>`), embedding `senderUsername` from the verified JWT instead of `.populate('senderId')` on every send, and fire-and-forget `Room.lastMessageAt` updates.
 
+#### Ephemeral Redis Rooms vs. MongoDB Rooms (50 concurrent sockets, 20 messages each = 1,000 messages)
+| Metric | MongoDB Room (`message:send`) | Redis Ephemeral Room (`ephemeral:send`) | Difference |
+|---|---|---|---|
+| **Duration** | 18.90 s | **0.52 s** | **36.3x faster** |
+| **Throughput** | 52.9 msg/s | **1,936.4 msg/s** | **36.6x higher** |
+| **Avg ack latency** | 892.08 ms | **23.02 ms** | **-97.4%** |
+| **P95 ack latency** | 1,152.88 ms | **58.31 ms** | **-94.9%** |
+| **Errors / rate-limited** | 0 | 0 | — |
+
 ## Deployment
 
 The production deployment uses GitHub, Render, MongoDB Atlas, Upstash Redis, and Vercel:

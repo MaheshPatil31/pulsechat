@@ -23,3 +23,6 @@ This file tracks AI-generated code, user decisions/changes, and bugs encountered
   - Cached room membership in Redis (`room:members:<roomId>` SET with 1h TTL) to avoid querying `Room` on every message send.
   - Embedded `senderUsername` from verified JWT (`socket.data.user.username` / `req.user.username`) instead of `.populate('senderId')` on every send.
   - Made `Room.lastMessageAt` update fire-and-forget so it doesn't block the `message:send` ack.
+- **Ephemeral Private Chat (Redis TTL):**
+  - Added Redis-backed ephemeral private rooms (`3m`, `5m`, `10m` fixed `EXPIREAT` TTL) in `ephemeral.service.js`, `ephemeral.routes.js`, `sockets/index.js`, and `ChatPage.jsx` with live countdown timer and user invites.
+  - Added `ephemeral.test.js` (Jest) and `--mode ephemeral` to `loadtest/loadtest.js`.

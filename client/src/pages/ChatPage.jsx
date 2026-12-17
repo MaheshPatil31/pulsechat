@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 export default function ChatPage() {
   const { user, token, logout } = useAuth();
   const [rooms, setRooms] = useState([]);
+  const [ephemeralRooms, setEphemeralRooms] = useState([]);
   const [publicRooms, setPublicRooms] = useState([]);
   const [users, setUsers] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
@@ -16,6 +17,9 @@ export default function ChatPage() {
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomType, setNewRoomType] = useState('public');
   const [privateCode, setPrivateCode] = useState('');
+  const [ephName, setEphName] = useState('');
+  const [ephTtl, setEphTtl] = useState(3);
+  const [nowMs, setNowMs] = useState(Date.now());
   const [inviteCodes, setInviteCodes] = useState({});
   const [revealingCode, setRevealingCode] = useState(false);
   const [typingUsers, setTypingUsers] = useState({});
@@ -36,15 +40,30 @@ export default function ChatPage() {
   activeRoomRef.current = activeRoom;
 
   const loadSidebar = async () => {
-    const [myData, pubData, usrData] = await Promise.all([
+    const [myData, pubData, usrData, ephData] = await Promise.all([
       apiFetch('/api/rooms'),
       apiFetch('/api/rooms/public'),
       apiFetch('/api/users'),
+      apiFetch('/api/ephemeral'),
     ]);
     setRooms(myData.rooms);
     setPublicRooms(pubData.rooms);
     setUsers(usrData.users);
+    setEphemeralRooms(ephData.rooms);
   };
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      setEphemeralRooms((prev) => prev.filter((r) => r.expiresAt > t));
+      if (activeRoomRef.current?.type === 'ephemeral' && activeRoomRef.current.expiresAt <= t) {
+        setActiveRoom(null);
+        setMessages([]);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     loadSidebar();
@@ -109,6 +128,18 @@ export default function ChatPage() {
       setOnlineUsers((prev) => ({ ...prev, [targetId]: status === 'online' }));
     });
 
+    socket.on('ephemeral:new', ({ message }) => {
+      const current = activeRoomRef.current;
+      if (current && current.type === 'ephemeral' && message.roomId === current._id) {
+        setMessages((prev) => (prev.some((m) => m._id === message._id) ? prev : [...prev, message]));
+      }
+    });
+
+    socket.on('ephemeral:invited', ({ room }) => {
+      setEphemeralRooms((prev) => (prev.some((r) => r._id === room._id) ? prev : [...prev, room]));
+      socket.emit('ephemeral:join', { roomId: room._id });
+    });
+
     return () => socket.disconnect();
   }, [token, user.id]);
 
@@ -119,6 +150,13 @@ export default function ChatPage() {
     forceScrollToBottomRef.current = true;
     autoScrollEnabledRef.current = true;
     setTypingUsers({});
+    if (room.type === 'ephemeral') {
+      const data = await apiFetch(`/api/ephemeral/${room._id}/messages`);
+      setMessages(data.messages);
+      setNextCursor(null);
+      setHasMore(false);
+      return;
+    }
     const data = await apiFetch(`/api/rooms/${room._id}/messages?limit=30`);
     setMessages(data.messages);
     setNextCursor(data.nextCursor);
@@ -223,14 +261,45 @@ export default function ChatPage() {
     const clientMsgId = crypto.randomUUID();
     const content = text.trim();
     setText('');
-    socketRef.current.emit('typing:stop', { roomId: activeRoom._id });
-    socketRef.current.emit('message:send', { roomId: activeRoom._id, content, clientMsgId }, (ack) => {
+    const event = activeRoom.type === 'ephemeral' ? 'ephemeral:send' : 'message:send';
+    if (activeRoom.type !== 'ephemeral') {
+      socketRef.current.emit('typing:stop', { roomId: activeRoom._id });
+    }
+    socketRef.current.emit(event, { roomId: activeRoom._id, content, clientMsgId }, (ack) => {
       if (ack?.ok && ack.message) {
         setMessages((prev) =>
           prev.some((m) => m._id === ack.message._id) ? prev : [...prev, ack.message]
         );
       }
     });
+  };
+
+  const handleCreateEphemeral = async (e) => {
+    e.preventDefault();
+    if (!ephName.trim()) return;
+    const { room } = await apiFetch('/api/ephemeral', {
+      method: 'POST',
+      body: JSON.stringify({ name: ephName.trim(), ttlMinutes: Number(ephTtl) }),
+    });
+    setEphName('');
+    socketRef.current?.emit('ephemeral:join', { roomId: room._id });
+    setEphemeralRooms((prev) => [...prev, room]);
+    selectRoom(room);
+  };
+
+  const handleInviteEphemeral = async (targetUserId) => {
+    if (!targetUserId || !activeRoom || activeRoom.type !== 'ephemeral') return;
+    await apiFetch(`/api/ephemeral/${activeRoom._id}/invite`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUserId }),
+    });
+  };
+
+  const formatCountdown = (expiresAt) => {
+    const sec = Math.max(0, Math.floor((expiresAt - nowMs) / 1000));
+    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
   };
 
   const handleTyping = (val) => {
@@ -244,6 +313,7 @@ export default function ChatPage() {
   };
 
   const getRoomLabel = (room) => {
+    if (room.type === 'ephemeral') return `⏱ ${room.name}`;
     if (room.type === 'public') return `# ${room.name}`;
     if (room.type === 'private') return `🔒 ${room.name}`;
     const other = (room.members || []).find((m) => (m.userId?._id || m.userId) !== user.id);
@@ -366,6 +436,27 @@ export default function ChatPage() {
               Join
             </button>
           </form>
+          <form onSubmit={handleCreateEphemeral} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
+            <input
+              value={ephName}
+              onChange={(e) => setEphName(e.target.value)}
+              placeholder="Ephemeral Redis chat..."
+              className="min-w-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-amber-400"
+            />
+            <select
+              value={ephTtl}
+              onChange={(e) => setEphTtl(Number(e.target.value))}
+              aria-label="Ephemeral TTL"
+              className="min-w-0 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-amber-300 outline-none focus:border-amber-400"
+            >
+              <option value={3}>3m</option>
+              <option value={5}>5m</option>
+              <option value={10}>10m</option>
+            </select>
+            <button title="Create ephemeral Redis room" className="shrink-0 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500">
+              ⏱
+            </button>
+          </form>
           {activeRoom?.type === 'private' && isRoomOwner(activeRoom) && (
             <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
               {inviteCodes[activeRoom._id] ? (
@@ -387,6 +478,30 @@ export default function ChatPage() {
         </div>
 
         <div className="room-list scrollbar-thin flex-1 space-y-5 overflow-y-auto p-3">
+          {ephemeralRooms.length > 0 && (
+            <div>
+              <div className="sidebar-section mb-2 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[.18em] text-amber-400">
+                Ephemeral (Redis)
+                <span>{ephemeralRooms.length}</span>
+              </div>
+              <div className="space-y-1">
+                {ephemeralRooms.map((r) => (
+                  <button
+                    key={r._id}
+                    onClick={() => selectRoom(r)}
+                    className={`room-button flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition ${
+                      activeRoom?._id === r._id ? 'bg-amber-500/20 text-amber-100 ring-1 ring-inset ring-amber-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                    }`}
+                  >
+                    <span className="truncate">{getRoomLabel(r)}</span>
+                    <span className="font-mono text-[11px] text-amber-300">
+                      {formatCountdown(r.expiresAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div>
             <div className="sidebar-section mb-2 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
               My Rooms
@@ -486,15 +601,42 @@ export default function ChatPage() {
                 <div className="min-w-0">
                   <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
                   <div className="mt-0.5 text-xs text-slate-500">
-                    {activeRoom.type === 'public'
-                      ? 'Public room'
-                      : activeRoom.type === 'private'
-                        ? 'Private room'
-                        : 'Direct conversation'}
+                    {activeRoom.type === 'ephemeral'
+                      ? 'Ephemeral Redis room (auto-deletes)'
+                      : activeRoom.type === 'public'
+                        ? 'Public room'
+                        : activeRoom.type === 'private'
+                          ? 'Private room'
+                          : 'Direct conversation'}
                   </div>
                 </div>
               </div>
-              <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>
+              {activeRoom.type === 'ephemeral' ? (
+                <div className="flex items-center gap-2">
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      handleInviteEphemeral(e.target.value);
+                      e.target.value = '';
+                    }}
+                    className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-200 outline-none"
+                  >
+                    <option value="" disabled>
+                      + Invite
+                    </option>
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.username}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
+                    ⏱ {formatCountdown(activeRoom.expiresAt)}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>
+              )}
             </header>
 
             <div className="relative min-h-0 flex-1">

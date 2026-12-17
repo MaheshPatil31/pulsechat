@@ -17,10 +17,11 @@ const start = async () => {
   console.log('Redis connected');
 
   const server = http.createServer(app);
-  initSocket(server, {
+  const io = initSocket(server, {
     adapter: createAdapter(pubClient, subClient),
     redisClient: pubClient,
   });
+  app.set('io', io);
 
   server.listen(env.PORT, () => {
     console.log(`Server listening on port ${env.PORT}`);
