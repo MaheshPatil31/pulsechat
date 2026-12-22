@@ -71,8 +71,8 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 
 *Optimizations applied:* Redis membership caching (`room:members:<roomId>`), embedding `senderUsername` from the verified JWT instead of `.populate('senderId')` on every send, and fire-and-forget `Room.lastMessageAt` updates.
 
-#### Ephemeral Redis Rooms vs. MongoDB Rooms (50 concurrent sockets, 20 messages each = 1,000 messages)
-| Metric | MongoDB Room (`message:send`) | Redis Ephemeral Room (`ephemeral:send`) | Difference |
+#### Temporary Redis Rooms vs. MongoDB Rooms (50 concurrent sockets, 20 messages each = 1,000 messages)
+| Metric | MongoDB Room (`message:send`) | Temporary Redis Room (`ephemeral:send`) | Difference |
 |---|---|---|---|
 | **Duration** | 18.90 s | **0.52 s** | **36.3x faster** |
 | **Throughput** | 52.9 msg/s | **1,936.4 msg/s** | **36.6x higher** |

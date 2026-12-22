@@ -454,20 +454,20 @@ export default function ChatPage() {
             <input
               value={ephName}
               onChange={(e) => setEphName(e.target.value)}
-              placeholder="Ephemeral Redis chat..."
+              placeholder="Temporary room..."
               className="min-w-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-amber-400"
             />
             <select
               value={ephTtl}
               onChange={(e) => setEphTtl(Number(e.target.value))}
-              aria-label="Ephemeral TTL"
+              aria-label="Temporary room duration"
               className="min-w-0 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-amber-300 outline-none focus:border-amber-400"
             >
               <option value={3}>3m</option>
               <option value={5}>5m</option>
               <option value={10}>10m</option>
             </select>
-            <button title="Create ephemeral Redis room" className="shrink-0 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500">
+            <button title="Create temporary room" className="shrink-0 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500">
               ⏱
             </button>
           </form>
@@ -475,7 +475,7 @@ export default function ChatPage() {
             <input
               value={ephCode}
               onChange={(e) => setEphCode(e.target.value.toUpperCase())}
-              placeholder="Ephemeral room code"
+              placeholder="Temporary room code"
               className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs tracking-wider text-white outline-none placeholder:tracking-normal placeholder:text-slate-600 focus:border-amber-400"
             />
             <button className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-400/20">
@@ -506,7 +506,7 @@ export default function ChatPage() {
           {ephemeralRooms.length > 0 && (
             <div>
               <div className="sidebar-section mb-2 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[.18em] text-amber-400">
-                Ephemeral (Redis)
+                Temporary rooms
                 <span>{ephemeralRooms.length}</span>
               </div>
               <div className="space-y-1">
@@ -627,7 +627,7 @@ export default function ChatPage() {
                   <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
                   <div className="mt-0.5 text-xs text-slate-500">
                     {activeRoom.type === 'ephemeral'
-                      ? 'Ephemeral Redis room (auto-deletes)'
+                      ? 'Temporary room (auto-deletes)'
                       : activeRoom.type === 'public'
                         ? 'Public room'
                         : activeRoom.type === 'private'
