@@ -93,6 +93,28 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 
 *Cleanup runs automatically in a `finally` block on both success and failure (including threshold violations) and only deletes data created by that run. Temporary load-test users are also filtered out of the Direct Messages user list during normal app use. The per-user message rate limit defaults to `20 msgs / 10s` (`MSG_RATE_LIMIT_MAX` / `MSG_RATE_LIMIT_WINDOW_MS`); set `MSG_RATE_LIMIT_MAX` higher when testing >20 messages per user within 10 seconds.*
 
+### 5. Cleaning Up Old Load-Test Data
+If an older load-test run was left behind (for example, from `--keep-data` or an interrupted process), use `scripts/cleanup-load-test-data.js`. It runs in **dry-run mode by default** (printing matching users, rooms, messages, and Redis keys without changing anything) and only deletes data when `--confirm` is passed.
+
+```bash
+# Dry run for a specific load-test run ID (no changes made)
+node scripts/cleanup-load-test-data.js --run-id 1797333396
+
+# Delete only that specific load-test run
+node scripts/cleanup-load-test-data.js --run-id 1797333396 --confirm
+
+# Dry run for all matching load-test users
+node scripts/cleanup-load-test-data.js --all-load-test-users
+
+# Delete all matching load-test users and their related rooms, messages, and Redis keys
+node scripts/cleanup-load-test-data.js --all-load-test-users --confirm
+```
+
+**Safety guarantees:**
+- Only targets users whose usernames strictly match `loadhost_<runId>` or `load_<runId>_<clientIndex>` (`--all-load-test-users` requires numeric `<runId>` and `<clientIndex>`). Normal users and lookalike usernames (such as `loader_real`, `loadhost_admin`, or `load_alice_1`) are never touched.
+- Requires an explicit scope (`--run-id <runId>` or `--all-load-test-users`) and makes no changes without `--confirm`.
+- Removes matching users from surviving room memberships, deletes rooms created by those users and their DM rooms, removes related messages, cleans up related Redis presence/rate-limit/cache/ephemeral keys, and deletes the matched user accounts.
+
 ## CI & Automated Load Testing
 
 ### Continuous Integration (`.github/workflows/ci.yml`)
