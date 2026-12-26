@@ -2,6 +2,26 @@ import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { API_URL, apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import {
+  ArrowDownIcon,
+  Avatar,
+  BrandMark,
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  DoubleCheckIcon,
+  GlobeIcon,
+  HashIcon,
+  KeyIcon,
+  LockIcon,
+  LogoutIcon,
+  MenuIcon,
+  MessageIcon,
+  PlusIcon,
+  SendIcon,
+  SparkleIcon,
+  TimerIcon,
+} from '../components/Icons';
 
 export default function ChatPage() {
   const { user, token, logout } = useAuth();
@@ -29,6 +49,10 @@ export default function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hasNewMessages, setHasNewMessages] = useState(false);
 
+  // Pure UI state for collapsible sidebar panels and copy feedback
+  const [sidebarPanel, setSidebarPanel] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(null);
+
   const socketRef = useRef(null);
   const activeRoomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
@@ -38,6 +62,7 @@ export default function ChatPage() {
   const forceScrollToBottomRef = useRef(false);
   const autoScrollEnabledRef = useRef(true);
   const previousMessageCountRef = useRef(0);
+  const copyTimerRef = useRef(null);
   activeRoomRef.current = activeRoom;
 
   const loadSidebar = async () => {
@@ -65,6 +90,8 @@ export default function ChatPage() {
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
 
   useEffect(() => {
     loadSidebar();
@@ -174,7 +201,9 @@ export default function ChatPage() {
     if (!activeRoom || !nextCursor) return;
     const viewport = messagesViewportRef.current;
     const previousScrollHeight = viewport?.scrollHeight || 0;
-    const data = await apiFetch(`/api/rooms/${activeRoom._id}/messages?limit=30&cursor=${nextCursor}`);
+    const data = await apiFetch(
+      `/api/rooms/${activeRoom._id}/messages?limit=30&cursor=${nextCursor}`
+    );
     skipNextAutoScrollRef.current = true;
     setMessages((prev) => [...data.messages, ...prev]);
     setNextCursor(data.nextCursor);
@@ -205,6 +234,7 @@ export default function ChatPage() {
     });
     setNewRoomName('');
     setNewRoomType('public');
+    setSidebarPanel(null);
     if (inviteCode) {
       setInviteCodes((prev) => ({ ...prev, [room._id]: inviteCode }));
     }
@@ -234,6 +264,7 @@ export default function ChatPage() {
       body: JSON.stringify({ code: privateCode.trim() }),
     });
     setPrivateCode('');
+    setSidebarPanel(null);
     socketRef.current?.emit('room:join', { roomId: room._id });
     await loadSidebar();
     selectRoom(room);
@@ -283,6 +314,7 @@ export default function ChatPage() {
       body: JSON.stringify({ name: ephName.trim(), ttlMinutes: Number(ephTtl) }),
     });
     setEphName('');
+    setSidebarPanel(null);
     socketRef.current?.emit('ephemeral:join', { roomId: room._id });
     setEphemeralRooms((prev) => [...prev, room]);
     selectRoom(room);
@@ -304,6 +336,7 @@ export default function ChatPage() {
       body: JSON.stringify({ code: ephCode.trim() }),
     });
     setEphCode('');
+    setSidebarPanel(null);
     socketRef.current?.emit('ephemeral:join', { roomId: room._id });
     setEphemeralRooms((prev) => (prev.some((r) => r._id === room._id) ? prev : [...prev, room]));
     selectRoom(room);
@@ -327,11 +360,20 @@ export default function ChatPage() {
   };
 
   const getRoomLabel = (room) => {
-    if (room.type === 'ephemeral') return `⏱ ${room.name}`;
-    if (room.type === 'public') return `# ${room.name}`;
-    if (room.type === 'private') return `🔒 ${room.name}`;
+    if (room.type === 'ephemeral') return room.name;
+    if (room.type === 'public') return room.name;
+    if (room.type === 'private') return room.name;
     const other = (room.members || []).find((m) => (m.userId?._id || m.userId) !== user.id);
-    return `@ ${other?.userId?.username || 'Direct Message'}`;
+    return other?.userId?.username || 'Direct Message';
+  };
+
+  const getDmPeer = (room) => {
+    if (room.type !== 'dm') return null;
+    const other = (room.members || []).find((m) => (m.userId?._id || m.userId) !== user.id);
+    return {
+      id: other?.userId?._id || other?.userId,
+      username: other?.userId?.username || 'Direct Message',
+    };
   };
 
   const isRoomOwner = (room) => (room?.createdBy?._id || room?.createdBy) === user.id;
@@ -346,7 +388,112 @@ export default function ChatPage() {
     return 'Sent';
   };
 
+  const formatMessageTime = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+
+  const copyCode = (code) => {
+    if (!code) return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedCode(code);
+    clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedCode(null), 1600);
+  };
+
+  const renderRoomGlyph = (room, active = false) => {
+    if (room.type === 'dm') {
+      const peer = getDmPeer(room);
+      return (
+        <Avatar
+          name={peer?.username || 'DM'}
+          size="xs"
+          online={peer?.id ? Boolean(onlineUsers[peer.id]) : null}
+        />
+      );
+    }
+    const base =
+      'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset transition';
+    if (room.type === 'ephemeral') {
+      return (
+        <span
+          className={`${base} ${
+            active
+              ? 'bg-amber-400/20 text-amber-300 ring-amber-400/35'
+              : 'bg-amber-500/10 text-amber-400/90 ring-amber-400/15'
+          }`}
+        >
+          <TimerIcon className="h-3.5 w-3.5" />
+        </span>
+      );
+    }
+    if (room.type === 'private') {
+      return (
+        <span
+          className={`${base} ${
+            active
+              ? 'bg-cyan-400/20 text-cyan-200 ring-cyan-400/35'
+              : 'bg-white/[0.04] text-cyan-300/80 ring-white/[0.06]'
+          }`}
+        >
+          <LockIcon className="h-3.5 w-3.5" />
+        </span>
+      );
+    }
+    return (
+      <span
+        className={`${base} ${
+          active
+            ? 'bg-indigo-400/25 text-indigo-100 ring-indigo-300/35'
+            : 'bg-white/[0.04] text-slate-400 ring-white/[0.06]'
+        }`}
+      >
+        <HashIcon className="h-3.5 w-3.5" />
+      </span>
+    );
+  };
+
+  const renderHeaderBadge = (room) => {
+    if (room.type === 'dm') {
+      const peer = getDmPeer(room);
+      return (
+        <Avatar
+          name={peer?.username || 'DM'}
+          size="md"
+          online={peer?.id ? Boolean(onlineUsers[peer.id]) : null}
+        />
+      );
+    }
+    if (room.type === 'ephemeral') {
+      return (
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-400/30">
+          <TimerIcon className="h-[18px] w-[18px]" />
+        </div>
+      );
+    }
+    if (room.type === 'private') {
+      return (
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 ring-1 ring-inset ring-cyan-400/30">
+          <LockIcon className="h-[18px] w-[18px]" />
+        </div>
+      );
+    }
+    return (
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300 ring-1 ring-inset ring-indigo-400/30">
+        <HashIcon className="h-[18px] w-[18px]" />
+      </div>
+    );
+  };
+
   const typingList = Object.values(typingUsers);
+  const availablePublicRooms = publicRooms.filter((pr) => !rooms.some((mr) => mr._id === pr._id));
+  const onlineCount = users.filter((u) => onlineUsers[u.id]).length;
+  const activeRemainingSec =
+    activeRoom?.type === 'ephemeral'
+      ? Math.max(0, Math.floor((activeRoom.expiresAt - nowMs) / 1000))
+      : null;
 
   useEffect(() => {
     const previousCount = previousMessageCountRef.current;
@@ -386,6 +533,11 @@ export default function ChatPage() {
     messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   };
 
+  const openPanelFromEmpty = (panel) => {
+    setSidebarPanel(panel);
+    setSidebarOpen(true);
+  };
+
   return (
     <div className="app-shell flex h-[100dvh] overflow-hidden text-slate-100">
       {sidebarOpen && (
@@ -396,341 +548,739 @@ export default function ChatPage() {
           className="mobile-sidebar-backdrop"
         />
       )}
+
       {/* Sidebar */}
-      <aside className={`chat-sidebar flex w-72 flex-col border-r border-white/10 bg-slate-950/75 backdrop-blur-xl ${sidebarOpen ? 'mobile-open' : ''}`}>
-        <div className="sidebar-header flex items-center justify-between border-b border-white/10 p-4">
+      <aside
+        className={`chat-sidebar flex w-[288px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0c0f17]/90 backdrop-blur-2xl ${
+          sidebarOpen ? 'mobile-open' : ''
+        }`}
+      >
+        {/* Brand header */}
+        <div className="sidebar-header flex items-center justify-between border-b border-white/[0.07] px-4 py-3.5">
           <div className="sidebar-copy flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-400 to-cyan-400 font-black text-slate-950">P</div>
+            <BrandMark size="md" />
             <div>
-              <div className="font-bold tracking-tight text-white">PulseChat</div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-                <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                {connected ? 'Live now' : 'Reconnecting'}
+              <div className="text-[15px] font-bold tracking-tight text-white">PulseChat</div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]' : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                {connected ? 'Live' : 'Reconnecting...'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close sidebar"
+            className="mobile-close-button h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-slate-400 transition hover:bg-white/[0.09] hover:text-white"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Compact action bar */}
+        <div className="border-b border-white/[0.07] px-3 py-3">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSidebarPanel((prev) => (prev === 'create' ? null : 'create'))}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sidebarPanel === 'create'
+                  ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100 shadow-sm shadow-indigo-950/40'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              New room
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarPanel((prev) => (prev === 'join' ? null : 'join'))}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sidebarPanel === 'join'
+                  ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-100 shadow-sm shadow-cyan-950/40'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <KeyIcon className="h-3.5 w-3.5" />
+              Join code
+            </button>
+          </div>
+
+          {sidebarPanel === 'create' && (
+            <div className="animate-panel-in mt-2.5 space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#090b11]/75 p-2.5">
+              <form onSubmit={handleCreateRoom} className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span>Standard room</span>
+                </div>
+                <input
+                  value={newRoomName}
+                  onChange={(e) => setNewRoomName(e.target.value)}
+                  placeholder="Room name..."
+                  className="w-full rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 text-xs text-white outline-none transition placeholder:text-slate-500 focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/15"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={newRoomType}
+                    onChange={(e) => setNewRoomType(e.target.value)}
+                    aria-label="Room visibility"
+                    className="select-clean flex-1 rounded-lg border border-white/[0.09] bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 outline-none focus:border-indigo-400/80"
+                  >
+                    <option value="public">Public</option>
+                    <option value="private">Private</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-indigo-500 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-indigo-400"
+                  >
+                    Create
+                  </button>
+                </div>
+              </form>
+
+              <div className="h-px bg-white/[0.07]" />
+
+              <form onSubmit={handleCreateEphemeral} className="space-y-1.5">
+                <div className="flex items-center gap-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
+                  <TimerIcon className="h-3 w-3" />
+                  <span>Temporary room</span>
+                </div>
+                <input
+                  value={ephName}
+                  onChange={(e) => setEphName(e.target.value)}
+                  placeholder="Auto-deletes after timer..."
+                  className="w-full rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 text-xs text-white outline-none transition placeholder:text-slate-500 focus:border-amber-400/80 focus:ring-2 focus:ring-amber-500/15"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={ephTtl}
+                    onChange={(e) => setEphTtl(Number(e.target.value))}
+                    aria-label="Temporary room duration"
+                    className="select-clean flex-1 rounded-lg border border-white/[0.09] bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-medium text-amber-300 outline-none focus:border-amber-400/80"
+                  >
+                    <option value={3}>3 minutes</option>
+                    <option value={5}>5 minutes</option>
+                    <option value={10}>10 minutes</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-500"
+                  >
+                    Start
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {sidebarPanel === 'join' && (
+            <div className="animate-panel-in mt-2.5 space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#090b11]/75 p-2.5">
+              <form onSubmit={handleJoinPrivate} className="space-y-1.5">
+                <div className="flex items-center gap-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300/90">
+                  <LockIcon className="h-3 w-3" />
+                  <span>Private room code</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={privateCode}
+                    onChange={(e) => setPrivateCode(e.target.value.toUpperCase())}
+                    placeholder="ENTER CODE"
+                    className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 font-mono text-xs tracking-wider text-white outline-none transition placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-500 focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-500/15"
+                  />
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-lg border border-cyan-400/25 bg-cyan-400/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
+                  >
+                    Join
+                  </button>
+                </div>
+              </form>
+
+              <div className="h-px bg-white/[0.07]" />
+
+              <form onSubmit={handleJoinEphemeral} className="space-y-1.5">
+                <div className="flex items-center gap-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
+                  <TimerIcon className="h-3 w-3" />
+                  <span>Temporary room code</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={ephCode}
+                    onChange={(e) => setEphCode(e.target.value.toUpperCase())}
+                    placeholder="ENTER CODE"
+                    className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 font-mono text-xs tracking-wider text-white outline-none transition placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-500 focus:border-amber-400/80 focus:ring-2 focus:ring-amber-500/15"
+                  />
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-lg border border-amber-400/25 bg-amber-400/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25"
+                  >
+                    Join
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+
+        {/* Scrollable lists */}
+        <div className="room-list scrollbar-thin flex-1 space-y-5 overflow-y-auto px-3 py-3.5">
+          {ephemeralRooms.length > 0 && (
+            <div>
+              <div className="sidebar-section mb-1.5 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[0.14em] text-amber-400/90">
+                <span className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                  Temporary
+                </span>
+                <span className="rounded-md bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                  {ephemeralRooms.length}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {ephemeralRooms.map((r) => {
+                  const isActive = activeRoom?._id === r._id;
+                  const lowTime = r.expiresAt - nowMs < 60_000;
+                  return (
+                    <button
+                      key={r._id}
+                      onClick={() => selectRoom(r)}
+                      className={`room-button group flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                        isActive
+                          ? 'bg-amber-500/15 font-medium text-amber-100 ring-1 ring-inset ring-amber-400/30'
+                          : 'text-slate-300 hover:bg-white/[0.045] hover:text-white'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        {renderRoomGlyph(r, isActive)}
+                        <span className="truncate">{getRoomLabel(r)}</span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          lowTime
+                            ? 'bg-rose-500/15 text-rose-300'
+                            : 'bg-amber-500/10 text-amber-300'
+                        }`}
+                      >
+                        {formatCountdown(r.expiresAt)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div className="sidebar-section mb-1.5 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+              <span>My Rooms</span>
+              <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                {rooms.length}
+              </span>
+            </div>
+            {rooms.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-slate-500">No rooms yet. Create or join one above.</p>
+            ) : (
+              <div className="space-y-0.5">
+                {rooms.map((r) => {
+                  const isActive = activeRoom?._id === r._id;
+                  return (
+                    <button
+                      key={r._id}
+                      onClick={() => selectRoom(r)}
+                      className={`room-button flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                        isActive
+                          ? 'bg-indigo-500/18 font-medium text-white ring-1 ring-inset ring-indigo-400/35'
+                          : 'text-slate-300 hover:bg-white/[0.045] hover:text-white'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        {renderRoomGlyph(r, isActive)}
+                        <span className="truncate">{getRoomLabel(r)}</span>
+                      </span>
+                      {r.unreadCount > 0 && (
+                        <span className="shrink-0 rounded-full bg-indigo-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-sm shadow-indigo-950/60">
+                          {r.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {availablePublicRooms.length > 0 && (
+            <div>
+              <div className="sidebar-section mb-1.5 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  <GlobeIcon className="h-3 w-3 text-slate-500" />
+                  Explore Public
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {availablePublicRooms.length}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {availablePublicRooms.map((pr) => (
+                  <div
+                    key={pr._id}
+                    className="group flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[13px] transition hover:bg-white/[0.04]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2 text-slate-400 group-hover:text-slate-200">
+                      <HashIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                      <span className="truncate">{pr.name}</span>
+                    </span>
+                    <button
+                      onClick={() => handleJoinPublic(pr._id)}
+                      className="shrink-0 rounded-lg border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-semibold text-indigo-300 transition hover:bg-indigo-500/25 hover:text-white"
+                    >
+                      Join
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div className="sidebar-section mb-1.5 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+              <span>Direct Messages</span>
+              {onlineCount > 0 && (
+                <span className="flex items-center gap-1 font-mono text-[10px] text-emerald-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  {onlineCount}
+                </span>
+              )}
+            </div>
+            {users.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-slate-500">No other members yet.</p>
+            ) : (
+              <div className="space-y-0.5">
+                {users.map((u) => {
+                  const isOnline = Boolean(onlineUsers[u.id]);
+                  return (
+                    <button
+                      key={u.id}
+                      onClick={() => handleStartDm(u.id)}
+                      className="group flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] text-slate-300 transition hover:bg-white/[0.045] hover:text-white"
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Avatar name={u.username} size="xs" online={isOnline} />
+                        <span className="truncate">{u.username}</span>
+                      </span>
+                      <span className="text-[10px] font-medium text-slate-600 opacity-0 transition group-hover:opacity-100">
+                        Message
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Current user footer */}
+        <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] bg-[#090b11]/60 px-3.5 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar name={user.username || user.email || '?'} size="md" online={connected} />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold text-white">
+                {user.username || 'Account'}
+              </div>
+              <div className="truncate text-[11px] text-slate-400">
+                {connected ? 'Online' : 'Offline'}
               </div>
             </div>
           </div>
           <button
             onClick={logout}
             title="Log out"
-            className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-400 transition hover:bg-white/10 hover:text-white"
+            aria-label="Log out"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-slate-400 transition hover:border-rose-400/30 hover:bg-rose-500/10 hover:text-rose-300"
           >
-            ↪
+            <LogoutIcon className="h-4 w-4" />
           </button>
-        </div>
-
-        <div className="room-form space-y-2 border-b border-white/10 p-3">
-          <form onSubmit={handleCreateRoom} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
-            <input
-              value={newRoomName}
-              onChange={(e) => setNewRoomName(e.target.value)}
-              placeholder="Create a room..."
-              className="min-w-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-indigo-400"
-            />
-            <select
-              value={newRoomType}
-              onChange={(e) => setNewRoomType(e.target.value)}
-              aria-label="Room visibility"
-              className="min-w-0 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-slate-300 outline-none focus:border-indigo-400"
-            >
-              <option value="public">Public</option>
-              <option value="private">Private</option>
-            </select>
-            <button title="Create room" className="shrink-0 rounded-xl bg-indigo-500 px-3 py-1.5 text-sm font-medium shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400">
-              +
-            </button>
-          </form>
-          <form onSubmit={handleJoinPrivate} className="flex gap-2">
-            <input
-              value={privateCode}
-              onChange={(e) => setPrivateCode(e.target.value.toUpperCase())}
-              placeholder="Private room code"
-              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs tracking-wider text-white outline-none placeholder:tracking-normal placeholder:text-slate-600 focus:border-cyan-400"
-            />
-            <button className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-[11px] font-semibold text-cyan-300 transition hover:bg-cyan-400/20">
-              Join
-            </button>
-          </form>
-          <form onSubmit={handleCreateEphemeral} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
-            <input
-              value={ephName}
-              onChange={(e) => setEphName(e.target.value)}
-              placeholder="Temporary room..."
-              className="min-w-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-600 focus:border-amber-400"
-            />
-            <select
-              value={ephTtl}
-              onChange={(e) => setEphTtl(Number(e.target.value))}
-              aria-label="Temporary room duration"
-              className="min-w-0 rounded-xl border border-white/10 bg-slate-900 px-2 py-2 text-[11px] text-amber-300 outline-none focus:border-amber-400"
-            >
-              <option value={3}>3m</option>
-              <option value={5}>5m</option>
-              <option value={10}>10m</option>
-            </select>
-            <button title="Create temporary room" className="shrink-0 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500">
-              ⏱
-            </button>
-          </form>
-          <form onSubmit={handleJoinEphemeral} className="flex gap-2">
-            <input
-              value={ephCode}
-              onChange={(e) => setEphCode(e.target.value.toUpperCase())}
-              placeholder="Temporary room code"
-              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs tracking-wider text-white outline-none placeholder:tracking-normal placeholder:text-slate-600 focus:border-amber-400"
-            />
-            <button className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-400/20">
-              Join
-            </button>
-          </form>
-          {activeRoom?.type === 'private' && isRoomOwner(activeRoom) && (
-            <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
-              {inviteCodes[activeRoom._id] ? (
-                <>
-                  Share code: <span className="font-bold tracking-widest">{inviteCodes[activeRoom._id]}</span>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleRevealInviteCode}
-                  disabled={revealingCode}
-                  className="font-semibold text-amber-200 hover:text-white disabled:opacity-50"
-                >
-                  {revealingCode ? 'Generating code...' : 'Generate new share code'}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="room-list scrollbar-thin flex-1 space-y-5 overflow-y-auto p-3">
-          {ephemeralRooms.length > 0 && (
-            <div>
-              <div className="sidebar-section mb-2 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[.18em] text-amber-400">
-                Temporary rooms
-                <span>{ephemeralRooms.length}</span>
-              </div>
-              <div className="space-y-1">
-                {ephemeralRooms.map((r) => (
-                  <button
-                    key={r._id}
-                    onClick={() => selectRoom(r)}
-                    className={`room-button flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition ${
-                      activeRoom?._id === r._id ? 'bg-amber-500/20 text-amber-100 ring-1 ring-inset ring-amber-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="truncate">{getRoomLabel(r)}</span>
-                    <span className="font-mono text-[11px] text-amber-300">
-                      {formatCountdown(r.expiresAt)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div>
-            <div className="sidebar-section mb-2 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
-              My Rooms
-              <span>{rooms.length}</span>
-            </div>
-            <div className="space-y-1">
-              {rooms.map((r) => (
-                <button
-                  key={r._id}
-                  onClick={() => selectRoom(r)}
-                    className={`room-button flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition ${
-                    activeRoom?._id === r._id ? 'bg-indigo-500/20 text-indigo-100 ring-1 ring-inset ring-indigo-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
-                  }`}
-                >
-                  <span className="truncate">{getRoomLabel(r)}</span>
-                  {r.unreadCount > 0 && (
-                    <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      {r.unreadCount}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="sidebar-section mb-2 px-2 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
-              Explore Public
-            </div>
-            <div className="space-y-1">
-              {publicRooms
-                .filter((pr) => !rooms.some((mr) => mr._id === pr._id))
-                .map((pr) => (
-                    <div key={pr._id} className="flex items-center justify-between rounded-lg px-2 py-1.5 text-xs">
-                    <span className="truncate text-slate-300"># {pr.name}</span>
-                    <button
-                      onClick={() => handleJoinPublic(pr._id)}
-                      className="text-indigo-400 hover:underline"
-                    >
-                      Join
-                    </button>
-                  </div>
-                ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="sidebar-section mb-2 px-2 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
-              Direct Messages
-            </div>
-            <div className="space-y-1">
-              {users.map((u) => (
-                <button
-                  key={u.id}
-                  onClick={() => handleStartDm(u.id)}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-slate-400 transition hover:bg-white/5 hover:text-white"
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      onlineUsers[u.id] ? 'bg-emerald-400' : 'bg-slate-600'
-                    }`}
-                  />
-                  <span>{u.username}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </aside>
 
       {/* Main chat */}
-      <main className="chat-main flex min-w-0 flex-1 flex-col">
+      <main className="chat-main chat-canvas flex min-w-0 flex-1 flex-col">
         {!activeRoom && (
           <div className="mobile-topbar">
-            <button type="button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)} className="mobile-menu-button">
-              ☰
+            <button
+              type="button"
+              aria-label="Open navigation"
+              onClick={() => setSidebarOpen(true)}
+              className="mobile-menu-button"
+            >
+              <MenuIcon className="h-4 w-4" />
             </button>
-            <span className="font-semibold text-white">PulseChat</span>
-            <span className={`ml-auto h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+            <BrandMark size="sm" />
+            <span className="text-sm font-bold tracking-tight text-white">PulseChat</span>
+            <span
+              className={`ml-auto h-2 w-2 rounded-full ${
+                connected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]' : 'bg-amber-400'
+              }`}
+            />
           </div>
         )}
+
         {!activeRoom ? (
-          <div className="flex flex-1 items-center justify-center p-8 text-center">
-            <div className="max-w-sm">
-              <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-3xl border border-indigo-400/20 bg-indigo-500/10 text-3xl">✦</div>
-              <h2 className="text-xl font-semibold text-white">Your space to connect</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-500">Select a room from the sidebar or create a new one to start a conversation.</p>
+          <div className="flex flex-1 items-center justify-center p-6 sm:p-10">
+            <div className="w-full max-w-md text-center">
+              <div className="animate-float-slow mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/20 to-cyan-500/10 text-indigo-300 shadow-[0_12px_40px_rgba(99,102,241,0.18)]">
+                <SparkleIcon className="h-7 w-7" />
+              </div>
+              <h2 className="text-2xl font-semibold tracking-tight text-white">
+                Welcome to PulseChat
+              </h2>
+              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-slate-400">
+                Pick a conversation from the sidebar, spin up a public or private room, or start a
+                self-destructing temporary chat.
+              </p>
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openPanelFromEmpty('create')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 ring-1 ring-inset ring-white/15 transition hover:bg-indigo-400"
+                >
+                  <PlusIcon className="h-4 w-4" />
+                  Create a room
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPanelFromEmpty('join')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/35 hover:bg-cyan-400/10 hover:text-cyan-100"
+                >
+                  <KeyIcon className="h-4 w-4" />
+                  Join with code
+                </button>
+              </div>
+
+              <div className="mt-8 grid grid-cols-3 gap-2.5 text-left">
+                <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
+                  <HashIcon className="h-4 w-4 text-indigo-400" />
+                  <div className="mt-2 text-xs font-semibold text-slate-200">Public</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">Open channels</div>
+                </div>
+                <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
+                  <LockIcon className="h-4 w-4 text-cyan-400" />
+                  <div className="mt-2 text-xs font-semibold text-slate-200">Private</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">Code access</div>
+                </div>
+                <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
+                  <TimerIcon className="h-4 w-4 text-amber-400" />
+                  <div className="mt-2 text-xs font-semibold text-slate-200">Temporary</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">Auto-expires</div>
+                </div>
+              </div>
             </div>
           </div>
         ) : (
           <>
-            <header className="chat-main-header flex items-center justify-between border-b border-white/10 bg-slate-950/30 px-6 py-4">
-              <div className="flex min-w-0 items-center gap-2">
-                <button type="button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)} className="mobile-menu-button mr-2 align-middle">
-                  ☰
+            {/* Active room header */}
+            <header className="chat-main-header flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0c0f17]/75 px-5 py-3 backdrop-blur-xl">
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  aria-label="Open navigation"
+                  onClick={() => setSidebarOpen(true)}
+                  className="mobile-menu-button"
+                >
+                  <MenuIcon className="h-4 w-4" />
                 </button>
+                {renderHeaderBadge(activeRoom)}
                 <div className="min-w-0">
-                  <div className="font-semibold text-white">{getRoomLabel(activeRoom)}</div>
-                  <div className="mt-0.5 text-xs text-slate-500">
+                  <div className="truncate text-[15px] font-semibold tracking-tight text-white">
+                    {getRoomLabel(activeRoom)}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
                     {activeRoom.type === 'ephemeral'
-                      ? 'Temporary room (auto-deletes)'
+                      ? 'Temporary room · auto-deletes when timer ends'
                       : activeRoom.type === 'public'
                         ? 'Public room'
                         : activeRoom.type === 'private'
-                          ? 'Private room'
-                          : 'Direct conversation'}
+                          ? 'Private invite-only room'
+                          : onlineUsers[getDmPeer(activeRoom)?.id]
+                            ? 'Online now'
+                            : 'Direct conversation'}
                   </div>
                 </div>
               </div>
-              {activeRoom.type === 'ephemeral' ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeRoom.inviteCode && (
-                    <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-2.5 py-1 text-[11px] text-amber-200">
-                      Code: <span className="font-bold tracking-widest">{activeRoom.inviteCode}</span>
-                    </div>
-                  )}
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      handleInviteEphemeral(e.target.value);
-                      e.target.value = '';
-                    }}
-                    className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-200 outline-none"
-                  >
-                    <option value="" disabled>
-                      + Invite
-                    </option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.username}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {activeRoom.type === 'private' && isRoomOwner(activeRoom) && (
+                  inviteCodes[activeRoom._id] ? (
+                    <button
+                      type="button"
+                      onClick={() => copyCode(inviteCodes[activeRoom._id])}
+                      title="Copy invite code"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/25 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-400/20"
+                    >
+                      <span className="text-cyan-300/75">Code:</span>
+                      <span className="font-mono font-bold tracking-widest">
+                        {inviteCodes[activeRoom._id]}
+                      </span>
+                      {copiedCode === inviteCodes[activeRoom._id] ? (
+                        <CheckIcon className="h-3.5 w-3.5 text-emerald-300" />
+                      ) : (
+                        <CopyIcon className="h-3.5 w-3.5 text-cyan-300/80" />
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleRevealInviteCode}
+                      disabled={revealingCode}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/25 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-400/20 disabled:opacity-50"
+                    >
+                      <KeyIcon className="h-3.5 w-3.5" />
+                      {revealingCode ? 'Generating...' : 'Share code'}
+                    </button>
+                  )
+                )}
+
+                {activeRoom.type === 'ephemeral' ? (
+                  <>
+                    {activeRoom.inviteCode && (
+                      <button
+                        type="button"
+                        onClick={() => copyCode(activeRoom.inviteCode)}
+                        title="Copy temporary room code"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-200 transition hover:bg-amber-400/20"
+                      >
+                        <span className="text-amber-300/75">Code:</span>
+                        <span className="font-mono font-bold tracking-widest">
+                          {activeRoom.inviteCode}
+                        </span>
+                        {copiedCode === activeRoom.inviteCode ? (
+                          <CheckIcon className="h-3.5 w-3.5 text-emerald-300" />
+                        ) : (
+                          <CopyIcon className="h-3.5 w-3.5 text-amber-300/80" />
+                        )}
+                      </button>
+                    )}
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        handleInviteEphemeral(e.target.value);
+                        e.target.value = '';
+                      }}
+                      aria-label="Invite user to temporary room"
+                      className="select-clean rounded-lg border border-white/10 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 outline-none transition hover:border-white/20 focus:border-amber-400/70"
+                    >
+                      <option value="" disabled>
+                        + Invite
                       </option>
-                    ))}
-                  </select>
-                  <div className="rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
-                    ⏱ {formatCountdown(activeRoom.expiresAt)}
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Active</div>
-              )}
-            </header>
-
-            <div className="relative min-h-0 flex-1">
-              <div ref={messagesViewportRef} onScroll={handleMessagesScroll} className="chat-messages scrollbar-thin h-full space-y-4 overflow-y-auto p-6">
-              {hasMore && (
-                <div className="text-center">
-                  <button
-                    onClick={loadOlder}
-                    className="rounded bg-slate-800 px-3 py-1 text-xs text-slate-300 hover:bg-slate-700"
-                  >
-                    Load older messages
-                  </button>
-                </div>
-              )}
-
-              {messages.map((m) => {
-                const isMine = (m.senderId?._id || m.senderId) === user.id;
-                const receipt = getReceiptLabel(m);
-                return (
-                  <div key={m._id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-                    <div className="mb-1 px-1 text-[11px] font-medium text-slate-500">
-                      {m.senderId?.username || 'User'}
-                    </div>
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.username}
+                        </option>
+                      ))}
+                    </select>
                     <div
-                      className={`message-bubble max-w-[min(42rem,85vw)] rounded-2xl px-4 py-2 text-sm ${
-                        isMine ? 'rounded-br-md bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-950/20' : 'rounded-bl-md border border-white/10 bg-white/5 text-slate-100'
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
+                        activeRemainingSec !== null && activeRemainingSec < 60
+                          ? 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                          : 'border-amber-400/30 bg-amber-400/10 text-amber-300'
                       }`}
                     >
-                      {m.content}
+                      <span
+                        className={`h-1.5 w-1.5 animate-pulse rounded-full ${
+                          activeRemainingSec !== null && activeRemainingSec < 60
+                            ? 'bg-rose-400'
+                            : 'bg-amber-400'
+                        }`}
+                      />
+                      {formatCountdown(activeRoom.expiresAt)}
                     </div>
-                    {receipt && <span className="mt-0.5 text-[10px] text-slate-500">{receipt}</span>}
+                  </>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    Active
                   </div>
-                );
-              })}
-                <div ref={messageEndRef} aria-hidden="true" className="h-px" />
+                )}
               </div>
+            </header>
+
+            {/* Messages area */}
+            <div className="relative min-h-0 flex-1">
+              <div
+                ref={messagesViewportRef}
+                onScroll={handleMessagesScroll}
+                className="chat-messages scrollbar-thin h-full overflow-y-auto px-5 py-5 sm:px-7"
+              >
+                <div className="mx-auto flex min-h-full max-w-4xl flex-col">
+                  {hasMore && (
+                    <div className="mb-5 text-center">
+                      <button
+                        onClick={loadOlder}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
+                      >
+                        Load older messages
+                      </button>
+                    </div>
+                  )}
+
+                  {messages.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
+                      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.03] text-slate-400">
+                        <MessageIcon className="h-5 w-5" />
+                      </div>
+                      <p className="text-sm font-medium text-slate-200">No messages here yet</p>
+                      <p className="mt-1 max-w-xs text-xs text-slate-500">
+                        {activeRoom.type === 'ephemeral'
+                          ? 'Messages in this room disappear automatically when the countdown ends.'
+                          : 'Send the first message to kick off the conversation.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="mt-auto">
+                      {messages.map((m, idx) => {
+                        const senderId = m.senderId?._id || m.senderId;
+                        const senderName = m.senderId?.username || 'User';
+                        const isMine = senderId === user.id;
+                        const prevMsg = messages[idx - 1];
+                        const nextMsg = messages[idx + 1];
+                        const prevSenderId = prevMsg ? prevMsg.senderId?._id || prevMsg.senderId : null;
+                        const nextSenderId = nextMsg ? nextMsg.senderId?._id || nextMsg.senderId : null;
+                        const isGroupStart = prevSenderId !== senderId;
+                        const isGroupEnd = nextSenderId !== senderId;
+                        const receipt = getReceiptLabel(m);
+                        const timeLabel = formatMessageTime(m.createdAt);
+
+                        return (
+                          <div
+                            key={m._id}
+                            className={`animate-msg-in flex flex-col ${
+                              isMine ? 'items-end' : 'items-start'
+                            } ${idx === 0 ? '' : isGroupStart ? 'mt-4' : 'mt-1'}`}
+                          >
+                            <div
+                              className={`flex max-w-[min(40rem,86%)] items-end gap-2.5 ${
+                                isMine ? 'flex-row-reverse' : 'flex-row'
+                              }`}
+                            >
+                              {!isMine && (
+                                <div className="w-7 shrink-0">
+                                  {isGroupEnd && <Avatar name={senderName} size="sm" />}
+                                </div>
+                              )}
+
+                              <div className={`flex min-w-0 flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                                {isGroupStart && (
+                                  <div
+                                    className={`mb-1 flex items-center gap-2 px-1 text-[11px] ${
+                                      isMine ? 'flex-row-reverse' : ''
+                                    }`}
+                                  >
+                                    <span className="font-semibold text-slate-300">
+                                      {isMine ? 'You' : senderName}
+                                    </span>
+                                    {timeLabel && (
+                                      <span className="text-[10px] text-slate-500">{timeLabel}</span>
+                                    )}
+                                  </div>
+                                )}
+                                <div
+                                  className={`message-bubble rounded-2xl px-3.5 py-2 text-[14px] leading-relaxed ${
+                                    isMine
+                                      ? `bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-[0_6px_20px_rgba(79,70,229,0.28)] ring-1 ring-inset ring-white/10 ${
+                                          isGroupEnd ? 'rounded-br-md' : ''
+                                        } ${!isGroupStart ? 'rounded-tr-md' : ''}`
+                                      : `border border-white/[0.08] bg-[#141926] text-slate-100 shadow-sm ${
+                                          isGroupEnd ? 'rounded-bl-md' : ''
+                                        } ${!isGroupStart ? 'rounded-tl-md' : ''}`
+                                  }`}
+                                >
+                                  {m.content}
+                                </div>
+                              </div>
+                            </div>
+
+                            {isMine && receipt && isGroupEnd && (
+                              <div className="mt-1 flex items-center gap-1 pr-1 text-[10px] font-medium">
+                                {receipt === 'Read' ? (
+                                  <>
+                                    <DoubleCheckIcon className="h-3.5 w-3.5 text-cyan-400" />
+                                    <span className="text-cyan-400/90">Read</span>
+                                  </>
+                                ) : receipt === 'Delivered' ? (
+                                  <>
+                                    <DoubleCheckIcon className="h-3.5 w-3.5 text-slate-500" />
+                                    <span className="text-slate-500">Delivered</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <CheckIcon className="h-3 w-3 text-slate-500" />
+                                    <span className="text-slate-500">Sent</span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div ref={messageEndRef} aria-hidden="true" className="h-px" />
+                </div>
+              </div>
+
               {hasNewMessages && (
                 <button type="button" onClick={jumpToLatest} className="jump-to-latest">
-                  ↓ New messages
+                  <ArrowDownIcon className="h-3.5 w-3.5" />
+                  New messages
                 </button>
               )}
             </div>
 
-            <div className="typing-indicator px-6 py-1 text-xs italic text-slate-400" aria-live="polite">
-              {typingList.length > 0 && (
-                <span>
-                  {typingList.join(', ')} {typingList.length === 1 ? 'is' : 'are'} typing...
-                </span>
-              )}
+            {/* Typing indicator */}
+            <div className="typing-indicator px-6 text-xs text-slate-400" aria-live="polite">
+              <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
+                {typingList.length > 0 && (
+                  <>
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/15 px-2 py-1">
+                      <span className="typing-dot" />
+                      <span className="typing-dot" />
+                      <span className="typing-dot" />
+                    </span>
+                    <span className="italic">
+                      <span className="font-medium not-italic text-slate-300">
+                        {typingList.join(', ')}
+                      </span>{' '}
+                      {typingList.length === 1 ? 'is' : 'are'} typing...
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
-            <form onSubmit={handleSend} className="chat-composer flex gap-2 border-t border-white/10 bg-slate-950/40 p-4">
-              <input
-                value={text}
-                onChange={(e) => handleTyping(e.target.value)}
-                placeholder="Type a message..."
-                className="flex-1 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
-              />
-              <button
-                type="submit"
-                className="rounded-2xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-950/30 transition hover:bg-indigo-400"
-              >
-                Send
-              </button>
+            {/* Composer */}
+            <form
+              onSubmit={handleSend}
+              className="chat-composer border-t border-white/[0.07] bg-[#0c0f17]/75 px-4 py-3 backdrop-blur-xl sm:px-6 sm:py-3.5"
+            >
+              <div className="mx-auto flex max-w-4xl items-center gap-2 rounded-2xl border border-white/10 bg-[#121622]/90 p-1.5 pl-4 shadow-inner transition focus-within:border-indigo-400/60 focus-within:ring-4 focus-within:ring-indigo-500/10">
+                <input
+                  value={text}
+                  onChange={(e) => handleTyping(e.target.value)}
+                  placeholder={`Message ${getRoomLabel(activeRoom)}...`}
+                  className="min-w-0 flex-1 bg-transparent py-2 text-sm text-white outline-none placeholder:text-slate-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!text.trim()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-950/50 transition hover:bg-indigo-400 active:scale-[0.98] disabled:bg-white/[0.07] disabled:text-slate-500 disabled:shadow-none"
+                >
+                  <span className="hidden sm:inline">Send</span>
+                  <SendIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </form>
           </>
         )}
