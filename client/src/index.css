@@ -164,11 +164,6 @@ button:disabled {
 }
 
 /* Typing indicator dots */
-.typing-indicator {
-  display: flex;
-  align-items: center;
-}
-
 @keyframes typing-bounce {
   0%,
   60%,
@@ -299,13 +294,8 @@ button:disabled {
     padding: 12px 12px;
   }
 
-  .typing-indicator {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-
   .chat-composer {
-    padding: 10px 12px 12px;
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom));
   }
 
   .jump-to-latest {

@@ -58,6 +58,8 @@ export default function ChatPage() {
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
 
   const socketRef = useRef(null);
   const activeRoomRef = useRef(null);
@@ -68,9 +70,20 @@ export default function ChatPage() {
   const forceScrollToBottomRef = useRef(false);
   const autoScrollEnabledRef = useRef(true);
   const previousMessageCountRef = useRef(0);
+  const selectRequestIdRef = useRef(0);
   const copyTimerRef = useRef(null);
   const noticeTimerRef = useRef(null);
   activeRoomRef.current = activeRoom;
+
+  const scrollToBottom = (behavior = 'auto') => {
+    const viewport = messagesViewportRef.current;
+    if (!viewport) return;
+    if (behavior === 'smooth') {
+      viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' });
+    } else {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+  };
 
   const showNotice = (message) => {
     setNotice(message);
@@ -219,49 +232,90 @@ export default function ChatPage() {
   }, [token, user.id]);
 
   const selectRoom = async (room) => {
+    const requestId = ++selectRequestIdRef.current;
     setActiveRoom(room);
     setSidebarOpen(false);
     setHasNewMessages(false);
+    setMessages([]);
+    setNextCursor(null);
+    setHasMore(false);
+    setLoadingMessages(true);
+    setLoadingOlder(false);
+    previousMessageCountRef.current = 0;
     forceScrollToBottomRef.current = true;
     autoScrollEnabledRef.current = true;
     setTypingUsers({});
-    if (room.type === 'ephemeral') {
-      const data = await apiFetch(`/api/ephemeral/${room._id}/messages`);
-      setMessages(data.messages);
-      setNextCursor(null);
-      setHasMore(false);
-      return;
-    }
-    const data = await apiFetch(`/api/rooms/${room._id}/messages?limit=30`);
-    setMessages(data.messages);
-    setNextCursor(data.nextCursor);
-    setHasMore(data.hasMore);
-    setRooms((prev) => prev.map((r) => (r._id === room._id ? { ...r, unreadCount: 0 } : r)));
 
-    const lastMsg = data.messages[data.messages.length - 1];
-    if (lastMsg && socketRef.current) {
-      socketRef.current.emit('message:read', { roomId: room._id, upToMessageId: lastMsg._id });
+    try {
+      if (room.type === 'ephemeral') {
+        const data = await apiFetch(`/api/ephemeral/${room._id}/messages`);
+        if (selectRequestIdRef.current !== requestId) return;
+        forceScrollToBottomRef.current = true;
+        setMessages((prev) => {
+          const seen = new Set(data.messages.map((m) => m._id));
+          return [...data.messages, ...prev.filter((m) => !seen.has(m._id))];
+        });
+        setNextCursor(null);
+        setHasMore(false);
+        return;
+      }
+
+      const data = await apiFetch(`/api/rooms/${room._id}/messages?limit=30`);
+      if (selectRequestIdRef.current !== requestId) return;
+      forceScrollToBottomRef.current = true;
+      setMessages((prev) => {
+        const seen = new Set(data.messages.map((m) => m._id));
+        return [...data.messages, ...prev.filter((m) => !seen.has(m._id))];
+      });
+      setNextCursor(data.nextCursor);
+      setHasMore(Boolean(data.hasMore));
+      setRooms((prev) => prev.map((r) => (r._id === room._id ? { ...r, unreadCount: 0 } : r)));
+
+      const lastMsg = data.messages[data.messages.length - 1];
+      if (lastMsg && socketRef.current) {
+        socketRef.current.emit('message:read', { roomId: room._id, upToMessageId: lastMsg._id });
+      }
+    } catch (err) {
+      if (selectRequestIdRef.current !== requestId) return;
+      showNotice(err.message || 'Failed to load messages');
+    } finally {
+      if (selectRequestIdRef.current === requestId) {
+        setLoadingMessages(false);
+      }
     }
   };
 
   const loadOlder = async () => {
-    if (!activeRoom || !nextCursor) return;
+    if (!activeRoom || !nextCursor || loadingOlder) return;
+    const roomId = activeRoom._id;
     const viewport = messagesViewportRef.current;
     const previousScrollHeight = viewport?.scrollHeight || 0;
-    const data = await apiFetch(
-      `/api/rooms/${activeRoom._id}/messages?limit=30&cursor=${nextCursor}`
-    );
-    skipNextAutoScrollRef.current = true;
-    setMessages((prev) => [...data.messages, ...prev]);
-    setNextCursor(data.nextCursor);
-    setHasMore(data.hasMore);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (viewport) {
-          viewport.scrollTop += viewport.scrollHeight - previousScrollHeight;
-        }
+    setLoadingOlder(true);
+    try {
+      const data = await apiFetch(
+        `/api/rooms/${roomId}/messages?limit=30&cursor=${nextCursor}`
+      );
+      if (activeRoomRef.current?._id !== roomId) return;
+      skipNextAutoScrollRef.current = true;
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m._id));
+        const older = data.messages.filter((m) => !seen.has(m._id));
+        return [...older, ...prev];
       });
-    });
+      setNextCursor(data.nextCursor);
+      setHasMore(Boolean(data.hasMore));
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (viewport) {
+            viewport.scrollTop += viewport.scrollHeight - previousScrollHeight;
+          }
+        });
+      });
+    } catch (err) {
+      showNotice(err.message || 'Failed to load older messages');
+    } finally {
+      setLoadingOlder(false);
+    }
   };
 
   const handleMessagesScroll = (event) => {
@@ -591,31 +645,31 @@ export default function ChatPage() {
     }
 
     if (forceScrollToBottomRef.current) {
+      if (messages.length === 0) return;
       forceScrollToBottomRef.current = false;
-      messageEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
-      return;
+      let innerFrame;
+      const outerFrame = requestAnimationFrame(() => {
+        innerFrame = requestAnimationFrame(() => scrollToBottom('auto'));
+      });
+      return () => {
+        cancelAnimationFrame(outerFrame);
+        if (innerFrame) cancelAnimationFrame(innerFrame);
+      };
     }
 
     if (!receivedNewMessage) return;
 
     if (autoScrollEnabledRef.current) {
-      messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      scrollToBottom('smooth');
     } else {
       setHasNewMessages(true);
     }
   }, [messages]);
 
-  useEffect(() => {
-    // Keep the typing indicator visible without moving someone who is reading history.
-    if (autoScrollEnabledRef.current) {
-      messageEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
-    }
-  }, [typingUsers]);
-
   const jumpToLatest = () => {
     autoScrollEnabledRef.current = true;
     setHasNewMessages(false);
-    messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    scrollToBottom('smooth');
   };
 
   const openPanelFromEmpty = (panel) => {
@@ -1248,14 +1302,22 @@ export default function ChatPage() {
                       <button
                         type="button"
                         onClick={loadOlder}
-                        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#121622]/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-white/25 hover:bg-[#1a2033] hover:text-white"
+                        disabled={loadingOlder}
+                        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#121622]/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-white/25 hover:bg-[#1a2033] hover:text-white disabled:opacity-60"
                       >
-                        Load older messages
+                        {loadingOlder ? 'Loading...' : 'Load older messages'}
                       </button>
                     </div>
                   )}
 
-                  {messages.length === 0 ? (
+                  {loadingMessages && messages.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-slate-400">
+                      <span className="inline-flex items-center gap-2">
+                        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-400/30 border-t-indigo-400" />
+                        Loading messages...
+                      </span>
+                    </div>
+                  ) : messages.length === 0 ? (
                     <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
                       <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.03] text-slate-400">
                         <MessageIcon className="h-5 w-5" />
@@ -1360,38 +1422,36 @@ export default function ChatPage() {
                 </div>
               </div>
 
+              {/* Floating typing indicator: 0px layout shift and 0px blank strip when idle */}
+              {typingList.length > 0 && (
+                <div
+                  className="pointer-events-none absolute bottom-2 left-3 right-3 z-10 flex justify-start sm:left-6 sm:right-6"
+                  aria-live="polite"
+                >
+                  <div className="mx-auto w-full max-w-4xl">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#121622]/90 px-2.5 py-1 text-xs text-slate-300 shadow-lg shadow-black/40 backdrop-blur-md">
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                      </span>
+                      <span className="italic">
+                        <span className="font-medium not-italic text-slate-200">
+                          {typingList.join(', ')}
+                        </span>{' '}
+                        {typingList.length === 1 ? 'is' : 'are'} typing...
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {hasNewMessages && (
                 <button type="button" onClick={jumpToLatest} className="jump-to-latest">
                   <ArrowDownIcon className="h-3.5 w-3.5" />
                   New messages
                 </button>
               )}
-            </div>
-
-            {/* Typing indicator */}
-            <div
-              className={`typing-indicator px-6 text-xs text-slate-400 ${
-                typingList.length > 0 ? 'py-1.5' : ''
-              }`}
-              aria-live="polite"
-            >
-              <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
-                {typingList.length > 0 && (
-                  <>
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/15 px-2 py-1">
-                      <span className="typing-dot" />
-                      <span className="typing-dot" />
-                      <span className="typing-dot" />
-                    </span>
-                    <span className="italic">
-                      <span className="font-medium not-italic text-slate-300">
-                        {typingList.join(', ')}
-                      </span>{' '}
-                      {typingList.length === 1 ? 'is' : 'are'} typing...
-                    </span>
-                  </>
-                )}
-              </div>
             </div>
 
             {/* Composer */}
