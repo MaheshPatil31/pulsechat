@@ -6,6 +6,7 @@ const ephemeralService = require('../../src/services/ephemeral.service');
 const {
   ALL_LOAD_TEST_USERS_REGEX,
   buildUsernameRegex,
+  formatSafeConnectionTarget,
   parseArgs,
   runCleanup,
   main,
@@ -117,6 +118,22 @@ describe('Safe Load-Test Cleanup Utility (scripts/cleanup-load-test-data.js)', (
       expect(runRegex.test('loadhost_17973333960')).toBe(false);
       expect(runRegex.test('loadhost_1797339999')).toBe(false);
       expect(runRegex.test('load_1797339999_0')).toBe(false);
+    });
+
+    it('redacts credentials and query params when formatting MongoDB and Redis targets', () => {
+      expect(
+        formatSafeConnectionTarget(
+          'mongodb+srv://dbuser:supersecret@cluster0.example.mongodb.net/pulsechat?retryWrites=true&w=majority'
+        )
+      ).toBe('mongodb+srv://cluster0.example.mongodb.net/pulsechat');
+
+      expect(
+        formatSafeConnectionTarget('mongodb://admin:pass123@localhost:27017/realtimechat?authSource=admin')
+      ).toBe('mongodb://localhost:27017/realtimechat');
+
+      expect(
+        formatSafeConnectionTarget('rediss://default:topsecret@us1-example.upstash.io:6379')
+      ).toBe('rediss://us1-example.upstash.io:6379');
     });
   });
 

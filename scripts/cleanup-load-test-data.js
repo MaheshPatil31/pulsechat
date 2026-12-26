@@ -476,10 +476,38 @@ async function executeCleanupPlan(plan, { redis = null } = {}) {
   };
 }
 
-function formatPlanReport(plan, { confirm = false } = {}) {
+function formatSafeConnectionTarget(rawUrl, fallbackDbName) {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return fallbackDbName ? `(unknown host)/${fallbackDbName}` : '(unknown)';
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const protocol = parsed.protocol;
+    const host = parsed.host || '(unknown host)';
+    const pathname = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    const dbSegment = pathname || (fallbackDbName ? `/${fallbackDbName}` : '');
+    return `${protocol}//${host}${dbSegment}`;
+  } catch {
+    return fallbackDbName ? `(redacted host)/${fallbackDbName}` : '(redacted)';
+  }
+}
+
+function getSafeMongoTarget(mongoUri) {
+  const conn = mongoose.connection;
+  const dbName = conn && conn.readyState === 1 && conn.name ? conn.name : undefined;
+  return formatSafeConnectionTarget(mongoUri, dbName);
+}
+
+function formatPlanReport(plan, { confirm = false, mongoTarget, redisTarget } = {}) {
   const lines = [];
   lines.push('=== Load-Test Data Cleanup Report ===');
   lines.push(`Mode               : ${confirm ? 'CONFIRMED (executing cleanup)' : 'DRY RUN (no changes made)'}`);
+  if (mongoTarget) {
+    lines.push(`Target database    : ${mongoTarget}`);
+  }
+  if (redisTarget) {
+    lines.push(`Target Redis       : ${redisTarget}`);
+  }
   lines.push(`Scope              : ${plan.scope}`);
   lines.push(`Username pattern   : ${plan.usernamePattern}`);
   lines.push(`Matching users     : ${plan.users.length}`);
@@ -532,10 +560,12 @@ async function runCleanup({
   allLoadTestUsers = false,
   confirm = false,
   redis = null,
+  mongoTarget,
+  redisTarget,
   logger = console,
 } = {}) {
   const plan = await buildCleanupPlan({ runId, allLoadTestUsers, redis });
-  logger.log(formatPlanReport(plan, { confirm }));
+  logger.log(formatPlanReport(plan, { confirm, mongoTarget, redisTarget }));
 
   if (!confirm) {
     return { executed: false, plan, result: null };
@@ -566,16 +596,25 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   let shouldDisconnectDb = false;
   let redis = deps.redis !== undefined ? deps.redis : null;
   let shouldDisconnectRedis = false;
+  let mongoTarget = deps.mongoTarget;
+  let redisTarget = deps.redisTarget;
 
   try {
+    const env = require('../server/src/config/env');
+
     if (!deps.skipDbConnect && mongoose.connection.readyState === 0) {
       const connectDB = require('../server/src/config/db');
       await connectDB();
       shouldDisconnectDb = true;
     }
 
+    if (!mongoTarget) {
+      mongoTarget = getSafeMongoTarget(env.MONGO_URI);
+    }
+
     if (deps.redis === undefined) {
       const { createRedisClient } = require('../server/src/config/redis');
+      redisTarget = formatSafeConnectionTarget(env.REDIS_URL);
       redis = createRedisClient();
       redis.on('error', () => {});
       try {
@@ -584,7 +623,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
         }
         shouldDisconnectRedis = true;
       } catch (err) {
-        logger.error(`Warning: Could not connect to Redis (${err.message}). Continuing with MongoDB only.`);
+        logger.error(`Warning: Could not connect to Redis (${redisTarget}): ${err.message}. Continuing with MongoDB only.`);
         try {
           redis.disconnect();
         } catch {
@@ -599,6 +638,8 @@ async function main(argv = process.argv.slice(2), deps = {}) {
       allLoadTestUsers: options.allLoadTestUsers,
       confirm: options.confirm,
       redis,
+      mongoTarget,
+      redisTarget,
       logger,
     });
   } finally {
@@ -625,6 +666,8 @@ if (require.main === module) {
 module.exports = {
   ALL_LOAD_TEST_USERS_REGEX,
   buildUsernameRegex,
+  formatSafeConnectionTarget,
+  getSafeMongoTarget,
   parseArgs,
   buildCleanupPlan,
   executeCleanupPlan,
