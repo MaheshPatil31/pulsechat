@@ -5,6 +5,7 @@
  *   cd server && node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral
  *   cd server && node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral --keep-data
  */
+const fs = require('fs');
 const path = require('path');
 const { io } = require(
   require.resolve('socket.io-client', {
@@ -22,6 +23,12 @@ function parseArgs(argv = process.argv.slice(2)) {
     const prefix = `${flag}=`;
     const eq = argv.find((arg) => arg.startsWith(prefix));
     return eq ? eq.slice(prefix.length) : fallback;
+  };
+
+  const hasFlag = (name) => {
+    const flag = `--${name}`;
+    const prefix = `${flag}=`;
+    return argv.includes(flag) || argv.some((arg) => arg.startsWith(prefix));
   };
 
   const keepDataEq = argv.find((arg) => arg.startsWith('--keep-data='));
@@ -44,7 +51,100 @@ function parseArgs(argv = process.argv.slice(2)) {
     throw new Error(`Invalid --messages "${msgsPerClient}". Expected a non-negative integer.`);
   }
 
-  return { baseUrl, numClients, msgsPerClient, mode, keepData };
+  const parsed = { baseUrl, numClients, msgsPerClient, mode, keepData };
+
+  if (hasFlag('json-out')) {
+    const jsonOut = getArg('json-out', '');
+    if (!jsonOut || !jsonOut.trim()) {
+      throw new Error('Invalid --json-out. Expected a non-empty file path.');
+    }
+    parsed.jsonOut = jsonOut;
+  }
+
+  if (hasFlag('max-errors')) {
+    const raw = getArg('max-errors', '');
+    const maxErrors = raw === '' ? NaN : Number(raw);
+    if (!Number.isInteger(maxErrors) || maxErrors < 0) {
+      throw new Error(`Invalid --max-errors "${raw}". Expected a non-negative integer.`);
+    }
+    parsed.maxErrors = maxErrors;
+  }
+
+  if (hasFlag('max-p95')) {
+    const raw = getArg('max-p95', '');
+    const maxP95 = raw === '' ? NaN : Number(raw);
+    if (!Number.isFinite(maxP95) || maxP95 < 0) {
+      throw new Error(`Invalid --max-p95 "${raw}". Expected a non-negative number.`);
+    }
+    parsed.maxP95 = maxP95;
+  }
+
+  if (hasFlag('min-throughput')) {
+    const raw = getArg('min-throughput', '');
+    const minThroughput = raw === '' ? NaN : Number(raw);
+    if (!Number.isFinite(minThroughput) || minThroughput < 0) {
+      throw new Error(`Invalid --min-throughput "${raw}". Expected a non-negative number.`);
+    }
+    parsed.minThroughput = minThroughput;
+  }
+
+  return parsed;
+}
+
+function evaluateThresholds(result, thresholds = {}) {
+  const violations = [];
+  const throughput =
+    typeof result.throughput === 'number'
+      ? result.throughput
+      : result.acked / (result.elapsedSec || 1);
+
+  if (thresholds.maxErrors !== undefined && result.errors > thresholds.maxErrors) {
+    violations.push(
+      `errors (${result.errors}) exceeded --max-errors (${thresholds.maxErrors})`
+    );
+  }
+
+  if (thresholds.maxP95 !== undefined && result.p95 > thresholds.maxP95) {
+    violations.push(
+      `p95 latency (${result.p95.toFixed(2)} ms) exceeded --max-p95 (${thresholds.maxP95} ms)`
+    );
+  }
+
+  if (thresholds.minThroughput !== undefined && throughput < thresholds.minThroughput) {
+    violations.push(
+      `throughput (${throughput.toFixed(1)} msg/s) was below --min-throughput (${thresholds.minThroughput} msg/s)`
+    );
+  }
+
+  return {
+    passed: violations.length === 0,
+    violations,
+  };
+}
+
+function buildJsonReport(result, evaluation = { passed: true, violations: [] }) {
+  const throughput =
+    typeof result.throughput === 'number'
+      ? result.throughput
+      : result.acked / (result.elapsedSec || 1);
+
+  return {
+    mode: result.mode,
+    errors: result.errors,
+    p95: Number(result.p95.toFixed(2)),
+    throughput: Number(throughput.toFixed(2)),
+    acked: result.acked,
+    elapsed: Number(result.elapsedSec.toFixed(3)),
+    passed: evaluation.passed,
+    violations: evaluation.violations,
+  };
+}
+
+function writeJsonReport(filePath, report) {
+  const resolved = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  return resolved;
 }
 
 function createApiClient(baseUrl, fetchImpl = fetch) {
@@ -315,6 +415,7 @@ async function runLoadTest({
     );
 
     const elapsedSec = (performance.now() - start) / 1000;
+    const throughput = acked / (elapsedSec || 1);
     latencies.sort((a, b) => a - b);
     const p95 = latencies[Math.floor(latencies.length * 0.95)] || 0;
     const avg = latencies.reduce((a, b) => a + b, 0) / (latencies.length || 1);
@@ -323,7 +424,7 @@ async function runLoadTest({
     logger.log(`Concurrent sockets : ${numClients}`);
     logger.log(`Total sent/acked   : ${acked} (errors/rate-limited: ${errors})`);
     logger.log(`Duration           : ${elapsedSec.toFixed(2)} s`);
-    logger.log(`Throughput         : ${(acked / (elapsedSec || 1)).toFixed(1)} msg/s`);
+    logger.log(`Throughput         : ${throughput.toFixed(1)} msg/s`);
     logger.log(`Avg ack latency    : ${avg.toFixed(2)} ms`);
     logger.log(`P95 ack latency    : ${p95.toFixed(2)} ms`);
 
@@ -334,6 +435,7 @@ async function runLoadTest({
       acked,
       errors,
       elapsedSec,
+      throughput,
       avg,
       p95,
       createdUserIds: createdUsers.map((u) => u.user.id),
@@ -380,23 +482,48 @@ async function runLoadTest({
   }
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2));
-  const result = await runLoadTest(options);
-  if (result.cleanup && result.cleanup.errors.length > 0) {
-    process.exitCode = 1;
+async function main(argv = process.argv.slice(2), deps = {}) {
+  const runner = deps.runLoadTest || runLoadTest;
+  const logger = deps.logger || console;
+  const options = parseArgs(argv);
+  const result = await runner({ ...options, logger });
+  const evaluation = evaluateThresholds(result, options);
+
+  if (options.jsonOut) {
+    const report = buildJsonReport(result, evaluation);
+    writeJsonReport(options.jsonOut, report);
   }
+
+  if (!evaluation.passed) {
+    evaluation.violations.forEach((violation) => {
+      logger.error(`Threshold violation (${result.mode}): ${violation}`);
+    });
+  }
+
+  const hasCleanupErrors = Boolean(result.cleanup && result.cleanup.errors.length > 0);
+  const exitCode = !evaluation.passed || hasCleanupErrors ? 1 : 0;
+  return { result, evaluation, exitCode };
 }
 
 if (require.main === module) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  main()
+    .then(({ exitCode }) => {
+      if (exitCode !== 0) {
+        process.exitCode = exitCode;
+      }
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }
 
 module.exports = {
   parseArgs,
   runLoadTest,
   cleanupRun,
+  evaluateThresholds,
+  buildJsonReport,
+  writeJsonReport,
+  main,
 };

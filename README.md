@@ -1,5 +1,7 @@
 # PulseChat — Production-Style Real-Time Chat
 
+[![CI](https://github.com/MaheshPatil31/pulsechat/actions/workflows/ci.yml/badge.svg)](https://github.com/MaheshPatil31/pulsechat/actions/workflows/ci.yml)
+
 [**Live site → pulsechat-client-gray.vercel.app**](https://pulsechat-client-gray.vercel.app)
 
 A full-stack real-time chat application built with **Node.js, Express, Socket.IO, MongoDB, Redis, and React (Vite + Tailwind)**, designed for horizontal scalability, idempotent message delivery, and clean separation of concerns.
@@ -63,7 +65,18 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 # Ephemeral Redis room mode
 node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral
 
-# Keep test users, rooms, and messages after the run for debugging
+# Enforce performance thresholds and emit machine-readable JSON results
+node ../loadtest/loadtest.js \
+  --url http://localhost:4000 \
+  --clients 50 \
+  --messages 20 \
+  --mode mongo \
+  --max-errors 0 \
+  --max-p95 500 \
+  --min-throughput 100 \
+  --json-out loadtest-mongo.json
+
+# Keep test users, rooms, and messages after the run for local debugging only (never used in CI)
 node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral --keep-data
 ```
 
@@ -72,9 +85,42 @@ node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages
 - `--clients` — Number of concurrent Socket.IO client users to create (default: `50`)
 - `--messages` — Messages sent per client (default: `20`)
 - `--mode` — `mongo` (MongoDB public room, default) or `ephemeral` (Redis temporary room)
-- `--keep-data` — Preserve temporary `loadhost_<runId>` / `load_<runId>_<index>` users, rooms, and messages instead of cleaning them up automatically
+- `--json-out <file>` — Write machine-readable JSON results (`mode`, `errors`, `p95`, `throughput`, `acked`, `elapsed`, `passed`, `violations`)
+- `--max-errors <n>` — Fail with a non-zero exit code if message errors exceed `<n>` (optional; disabled by default)
+- `--max-p95 <ms>` — Fail with a non-zero exit code if P95 ack latency exceeds `<ms>` ms (optional; disabled by default)
+- `--min-throughput <msg/s>` — Fail with a non-zero exit code if throughput falls below `<msg/s>` (optional; disabled by default)
+- `--keep-data` — Preserve temporary `loadhost_<runId>` / `load_<runId>_<index>` users, rooms, and messages for **local debugging only** (never passed in CI)
 
-*Cleanup runs automatically in a `finally` block on both success and failure and only deletes data created by that run. Temporary load-test users are also filtered out of the Direct Messages user list during normal app use. Run with a high/adjusted rate limit or fewer messages per user if testing peak throughput above 20 msgs/10s/user.*
+*Cleanup runs automatically in a `finally` block on both success and failure (including threshold violations) and only deletes data created by that run. Temporary load-test users are also filtered out of the Direct Messages user list during normal app use. The per-user message rate limit defaults to `20 msgs / 10s` (`MSG_RATE_LIMIT_MAX` / `MSG_RATE_LIMIT_WINDOW_MS`); set `MSG_RATE_LIMIT_MAX` higher when testing >20 messages per user within 10 seconds.*
+
+## CI & Automated Load Testing
+
+### Continuous Integration (`.github/workflows/ci.yml`)
+Runs on every `push` and `pull_request` targeting `main` or `master` (Node 22, read-only `contents: read` permissions, concurrency group that cancels superseded PR runs):
+- **`server` job** (`server/`): restores cached `mongodb-memory-server` binaries (`~/.cache/mongodb-binaries`), runs `npm ci`, `npm run lint`, and `npm test` (using `mongodb-memory-server` and `ioredis-mock`, so no external services are needed).
+- **`client` job** (`client/`): runs `npm ci` and `npm run build` with Vite.
+
+### Scheduled & Manual Load Test (`.github/workflows/load-test.yml`)
+Runs nightly at `02:00 UTC` via `schedule` and on demand via `workflow_dispatch` (never on `pull_request`). Spins up MongoDB (`mongo:7`) and Redis (`redis:7-alpine`) service containers with health checks, starts the server on port `4000` with CI-only dummy secrets and a CI-only `MSG_RATE_LIMIT_MAX=10000` override (so custom runs with `messages > 20` do not trigger false rate-limit errors while production retains the `20 msgs / 10s` default), waits for `GET /health`, and executes both `--mode mongo` and `--mode ephemeral` **without** `--keep-data`.
+
+**Running manually in GitHub Actions:**
+1. Open the **Actions** tab in [MaheshPatil31/pulsechat](https://github.com/MaheshPatil31/pulsechat/actions).
+2. Select **Load Test** and click **Run workflow**.
+3. Adjust any inputs if needed and start the run.
+
+**Workflow inputs & default thresholds:**
+| Input | Default | Description |
+|---|---|---|
+| `clients` | `50` | Concurrent Socket.IO clients |
+| `messages` | `20` | Messages sent per client |
+| `max_p95_ms` | `500` | Max allowed P95 ack latency (ms) |
+| `min_throughput` | `100` | Min required throughput (msg/s) |
+| `max_errors` | `0` | Max allowed message errors |
+
+**Threshold enforcement & artifacts:**
+- Both `mongo` and `ephemeral` modes always run even if the first mode fails a threshold; the job exits non-zero at the end if either mode violated any threshold or encountered cleanup errors.
+- Automatic cleanup always runs before the script exits (`--keep-data` is never used in CI).
+- Load-test logs (`loadtest-mongo.log`, `loadtest-ephemeral.log`), JSON reports (`loadtest-mongo.json`, `loadtest-ephemeral.json`), and `server.log` are uploaded as workflow artifacts on every run (`if: always()`).
 
 #### Load Test Results (50 concurrent sockets, 20 messages each = 1,000 messages)
 | Metric | Before Optimizations | After Optimizations | Improvement |

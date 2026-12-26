@@ -28,7 +28,10 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
   ephemeralService.setRedis(redis);
   userService.setRedis(redis);
   const presence = new PresenceService(redis);
-  const msgLimiter = createRateLimiter(redis, { windowMs: 10000, max: 20 });
+  const msgLimiter = createRateLimiter(redis, {
+    windowMs: env.MSG_RATE_LIMIT_WINDOW_MS,
+    max: env.MSG_RATE_LIMIT_MAX,
+  });
 
   io.use((socket, next) => {
     const token =

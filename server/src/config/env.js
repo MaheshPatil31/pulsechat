@@ -15,6 +15,8 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(16).default('dev_refresh_secret_key_change_me'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  MSG_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  MSG_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(10000),
 });
 
 const parsed = envSchema.safeParse(process.env);

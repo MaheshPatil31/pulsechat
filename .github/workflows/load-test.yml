@@ -1,0 +1,191 @@
+name: Load Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      clients:
+        description: 'Number of concurrent Socket.IO clients'
+        required: false
+        default: '50'
+        type: string
+      messages:
+        description: 'Number of messages sent per client'
+        required: false
+        default: '20'
+        type: string
+      max_p95_ms:
+        description: 'Maximum allowed P95 ack latency in ms'
+        required: false
+        default: '500'
+        type: string
+      min_throughput:
+        description: 'Minimum required throughput in msg/s'
+        required: false
+        default: '100'
+        type: string
+      max_errors:
+        description: 'Maximum allowed message errors'
+        required: false
+        default: '0'
+        type: string
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")' --quiet"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Start server and wait for health check
+        working-directory: server
+        shell: bash
+        env:
+          NODE_ENV: development
+          PORT: 4000
+          CLIENT_URL: http://localhost:5173
+          MONGO_URI: mongodb://localhost:27017/realtimechat_loadtest
+          REDIS_URL: redis://localhost:6379
+          JWT_ACCESS_SECRET: ci_only_dummy_access_secret_do_not_use_in_prod
+          JWT_REFRESH_SECRET: ci_only_dummy_refresh_secret_do_not_use_in_prod
+          JWT_ACCESS_EXPIRES_IN: 15m
+          JWT_REFRESH_EXPIRES_IN: 7d
+          MSG_RATE_LIMIT_MAX: 10000
+        run: |
+          nohup node src/server.js > server.log 2>&1 < /dev/null &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > server.pid
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4000/health > /dev/null; then
+              echo "Server is healthy after $i attempt(s)."
+              exit 0
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Server exited unexpectedly during startup."
+              cat server.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "Server did not become healthy after 30 attempts."
+          cat server.log
+          exit 1
+
+      - name: Run load tests (mongo and ephemeral modes)
+        working-directory: server
+        shell: bash
+        env:
+          CLIENTS: ${{ inputs.clients || '50' }}
+          MESSAGES: ${{ inputs.messages || '20' }}
+          MAX_P95_MS: ${{ inputs.max_p95_ms || '500' }}
+          MIN_THROUGHPUT: ${{ inputs.min_throughput || '100' }}
+          MAX_ERRORS: ${{ inputs.max_errors || '0' }}
+        run: |
+          set -o pipefail
+
+          MONGO_EXIT=0
+          EPHEMERAL_EXIT=0
+
+          echo "=== Running MongoDB mode load test ==="
+          node ../loadtest/loadtest.js \
+            --url http://localhost:4000 \
+            --clients "$CLIENTS" \
+            --messages "$MESSAGES" \
+            --mode mongo \
+            --max-p95 "$MAX_P95_MS" \
+            --min-throughput "$MIN_THROUGHPUT" \
+            --max-errors "$MAX_ERRORS" \
+            --json-out loadtest-mongo.json \
+            2>&1 | tee loadtest-mongo.log || MONGO_EXIT=$?
+
+          echo "=== Running Ephemeral Redis mode load test ==="
+          node ../loadtest/loadtest.js \
+            --url http://localhost:4000 \
+            --clients "$CLIENTS" \
+            --messages "$MESSAGES" \
+            --mode ephemeral \
+            --max-p95 "$MAX_P95_MS" \
+            --min-throughput "$MIN_THROUGHPUT" \
+            --max-errors "$MAX_ERRORS" \
+            --json-out loadtest-ephemeral.json \
+            2>&1 | tee loadtest-ephemeral.log || EPHEMERAL_EXIT=$?
+
+          echo "Mongo mode exit code: $MONGO_EXIT"
+          echo "Ephemeral mode exit code: $EPHEMERAL_EXIT"
+
+          if [ "$MONGO_EXIT" -ne 0 ] || [ "$EPHEMERAL_EXIT" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Stop server
+        if: always()
+        working-directory: server
+        shell: bash
+        run: |
+          if [ -f server.pid ]; then
+            SERVER_PID="$(cat server.pid)"
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill "$SERVER_PID" || true
+              for i in $(seq 1 10); do
+                if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              kill -9 "$SERVER_PID" 2>/dev/null || true
+            fi
+          fi
+
+      - name: Upload load-test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-results
+          path: |
+            server/loadtest-mongo.log
+            server/loadtest-ephemeral.log
+            server/loadtest-mongo.json
+            server/loadtest-ephemeral.json
+            server/server.log
+          if-no-files-found: warn
+          retention-days: 14
