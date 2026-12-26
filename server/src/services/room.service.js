@@ -186,6 +186,27 @@ const deletePublicRoom = async (userId, roomId) => {
   };
 };
 
+const removeUserFromAllRooms = async (userId) => {
+  const rooms = await Room.find({ 'members.userId': userId }).select('_id').lean();
+  if (!rooms.length) return 0;
+
+  await Room.updateMany({ 'members.userId': userId }, { $pull: { members: { userId } } });
+
+  if (cacheRedis) {
+    try {
+      const pipeline = cacheRedis.pipeline();
+      for (const r of rooms) {
+        pipeline.srem(memberCacheKey(r._id.toString()), userId.toString());
+      }
+      await pipeline.exec();
+    } catch {
+      // Redis is an optimization; MongoDB remains authoritative.
+    }
+  }
+
+  return rooms.length;
+};
+
 const assertMember = async (userId, roomId) => {
   if (cacheRedis) {
     try {
@@ -220,5 +241,6 @@ module.exports = {
   regenerateInviteCode,
   leaveRoom,
   deletePublicRoom,
+  removeUserFromAllRooms,
   assertMember,
 };

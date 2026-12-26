@@ -53,4 +53,17 @@ const getMessages = async (req, res, next) => {
   }
 };
 
-module.exports = { createRoom, listMine, invite, joinByCode, getMessages };
+const deleteRoom = async (req, res, next) => {
+  try {
+    const result = await ephemeralService.deleteRoom(req.user.id, req.params.roomId);
+    const io = req.app.get('io');
+    if (io) {
+      io.in(`ephemeral:${result.roomId}`).socketsLeave(`ephemeral:${result.roomId}`);
+    }
+    res.json({ ok: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = { createRoom, listMine, invite, joinByCode, getMessages, deleteRoom };

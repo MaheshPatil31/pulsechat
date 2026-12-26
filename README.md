@@ -56,9 +56,25 @@ npm test
 ### 4. Load Test
 ```bash
 cd server
-node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20
+
+# MongoDB room mode (default) — cleans up all run users, rooms, memberships, and messages automatically
+node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode mongo
+
+# Ephemeral Redis room mode
+node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral
+
+# Keep test users, rooms, and messages after the run for debugging
+node ../loadtest/loadtest.js --url http://localhost:4000 --clients 50 --messages 20 --mode ephemeral --keep-data
 ```
-*Note: Run with a high/adjusted rate limit or fewer messages per user if testing peak throughput above 20 msgs/10s/user.*
+
+**Flags:**
+- `--url` — Target server URL (default: `http://localhost:4000`)
+- `--clients` — Number of concurrent Socket.IO client users to create (default: `50`)
+- `--messages` — Messages sent per client (default: `20`)
+- `--mode` — `mongo` (MongoDB public room, default) or `ephemeral` (Redis temporary room)
+- `--keep-data` — Preserve temporary `loadhost_<runId>` / `load_<runId>_<index>` users, rooms, and messages instead of cleaning them up automatically
+
+*Cleanup runs automatically in a `finally` block on both success and failure and only deletes data created by that run. Temporary load-test users are also filtered out of the Direct Messages user list during normal app use. Run with a high/adjusted rate limit or fewer messages per user if testing peak throughput above 20 msgs/10s/user.*
 
 #### Load Test Results (50 concurrent sockets, 20 messages each = 1,000 messages)
 | Metric | Before Optimizations | After Optimizations | Improvement |
@@ -152,9 +168,13 @@ After the Vercel domain is available, set the same URL in Render as `CLIENT_URL`
 | `POST` | `/api/rooms/dm` | Bearer | Get or create 1:1 DM (`targetUserId`) |
 | `POST` | `/api/rooms/:roomId/join` | Bearer | Join public room |
 | `POST` | `/api/rooms/:roomId/leave` | Bearer | Leave public room |
+| `DELETE` | `/api/rooms/:roomId` | Bearer | Delete public room and its messages (creator only) |
 | `GET` | `/api/rooms/:roomId/messages` | Bearer | Cursor-paginated history (`cursor`, `limit`) |
 | `POST` | `/api/rooms/:roomId/messages` | Bearer | Send message via REST |
-| `GET` | `/api/users?q=` | Bearer | Search users for DMs |
+| `POST` | `/api/ephemeral` | Bearer | Create temporary Redis room (`3`/`5`/`10`m TTL) |
+| `DELETE` | `/api/ephemeral/:roomId` | Bearer | Delete temporary Redis room and its messages (creator only) |
+| `GET` | `/api/users?q=` | Bearer | Search users for DMs (excludes temporary load-test users) |
+| `DELETE` | `/api/users/me` | Bearer | Delete current user account and clean up memberships |
 
 ## Socket.IO Events
 

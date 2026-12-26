@@ -208,6 +208,69 @@ const getMessages = async (userId, roomId) => {
   };
 };
 
+const deleteByPattern = async (r, pattern) => {
+  let cursor = '0';
+  do {
+    const [nextCursor, keys] = await r.scan(cursor, 'MATCH', pattern, 'COUNT', 200);
+    cursor = String(nextCursor);
+    if (keys.length > 0) {
+      await r.del(...keys);
+    }
+  } while (cursor !== '0');
+};
+
+const deleteRoom = async (userId, roomId) => {
+  const r = getRedis();
+  const data = await r.hgetall(roomKey(roomId));
+  if (!data || !data._id) {
+    throw new AppError('Ephemeral room expired or not found', 404, 'ROOM_EXPIRED');
+  }
+  if (data.createdBy !== userId) {
+    throw new AppError('Only the room creator can delete this ephemeral room', 403, 'FORBIDDEN');
+  }
+
+  const [memberIds, messageCount] = await Promise.all([
+    r.smembers(membersKey(roomId)),
+    r.llen(msgsKey(roomId)),
+  ]);
+
+  const pipeline = r.pipeline();
+  pipeline.del(roomKey(roomId));
+  pipeline.del(membersKey(roomId));
+  pipeline.del(msgsKey(roomId));
+  if (data.inviteCode) {
+    pipeline.del(codeKey(data.inviteCode));
+  }
+  for (const mId of memberIds) {
+    pipeline.srem(userRoomsKey(mId), roomId);
+  }
+  await pipeline.exec();
+
+  await deleteByPattern(r, `ephemeral:dedup:${roomId}:*`);
+
+  return {
+    roomId,
+    roomName: data.name,
+    deletedMessagesCount: messageCount,
+    removedMembersCount: memberIds.length,
+  };
+};
+
+const cleanupUser = async (userId) => {
+  if (!redis) return;
+  try {
+    const roomIds = await redis.smembers(userRoomsKey(userId));
+    const pipeline = redis.pipeline();
+    for (const roomId of roomIds) {
+      pipeline.srem(membersKey(roomId), userId);
+    }
+    pipeline.del(userRoomsKey(userId));
+    await pipeline.exec();
+  } catch {
+    // Best-effort Redis cleanup
+  }
+};
+
 module.exports = {
   setRedis,
   createRoom,
@@ -217,4 +280,6 @@ module.exports = {
   joinByCode,
   createMessage,
   getMessages,
+  deleteRoom,
+  cleanupUser,
 };

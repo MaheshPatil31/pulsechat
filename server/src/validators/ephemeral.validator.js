@@ -25,6 +25,12 @@ const joinEphemeralByCodeSchema = z.object({
   }),
 });
 
+const ephemeralRoomIdParamSchema = z.object({
+  params: z.object({
+    roomId: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid roomId'),
+  }),
+});
+
 const ephemeralSendPayloadSchema = z.object({
   roomId: z.string().min(6),
   content: z.string().trim().min(1, 'Message cannot be empty').max(2000),
@@ -35,5 +41,6 @@ module.exports = {
   createEphemeralRoomSchema,
   inviteEphemeralSchema,
   joinEphemeralByCodeSchema,
+  ephemeralRoomIdParamSchema,
   ephemeralSendPayloadSchema,
 };

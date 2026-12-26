@@ -4,6 +4,7 @@ const { verifyAccessToken } = require('../utils/jwt');
 const roomService = require('../services/room.service');
 const messageService = require('../services/message.service');
 const ephemeralService = require('../services/ephemeral.service');
+const userService = require('../services/user.service');
 const PresenceService = require('../services/presence.service');
 const createRateLimiter = require('../middleware/rateLimiter');
 const { createRedisClient } = require('../config/redis');
@@ -25,6 +26,7 @@ const initSocket = (httpServer, { adapter, redisClient } = {}) => {
   const redis = redisClient || createRedisClient();
   roomService.setCacheRedis(redis);
   ephemeralService.setRedis(redis);
+  userService.setRedis(redis);
   const presence = new PresenceService(redis);
   const msgLimiter = createRateLimiter(redis, { windowMs: 10000, max: 20 });
 
