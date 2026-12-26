@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const Room = require('../models/Room');
+const Message = require('../models/Message');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 
@@ -156,6 +157,35 @@ const leaveRoom = async (userId, roomId) => {
   return room;
 };
 
+const deletePublicRoom = async (userId, roomId) => {
+  const room = await Room.findById(roomId);
+  if (!room) throw new AppError('Room not found', 404, 'ROOM_NOT_FOUND');
+  if (room.type !== 'public') {
+    throw new AppError('Only public rooms can be deleted', 400, 'INVALID_ROOM_TYPE');
+  }
+  if (room.createdBy.toString() !== userId) {
+    throw new AppError('Only the room creator can delete this room', 403, 'FORBIDDEN');
+  }
+
+  // Remove the room and membership cache before deleting messages so no new messages can be written.
+  await Room.deleteOne({ _id: room._id });
+  if (cacheRedis) {
+    try {
+      await cacheRedis.del(memberCacheKey(roomId));
+    } catch {
+      // Redis is an optimization; MongoDB remains authoritative.
+    }
+  }
+
+  const { deletedCount = 0 } = await Message.deleteMany({ roomId: room._id });
+
+  return {
+    roomId: room._id.toString(),
+    roomName: room.name,
+    deletedMessagesCount: deletedCount,
+  };
+};
+
 const assertMember = async (userId, roomId) => {
   if (cacheRedis) {
     try {
@@ -189,5 +219,6 @@ module.exports = {
   joinPrivateRoom,
   regenerateInviteCode,
   leaveRoom,
+  deletePublicRoom,
   assertMember,
 };

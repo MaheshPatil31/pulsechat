@@ -22,6 +22,7 @@ router.post('/join-private', validate(joinPrivateRoomSchema), roomController.joi
 router.post('/:roomId/invite-code', validate(roomIdParamSchema), roomController.regenerateInviteCode);
 router.post('/:roomId/join', validate(roomIdParamSchema), roomController.joinRoom);
 router.post('/:roomId/leave', validate(roomIdParamSchema), roomController.leaveRoom);
+router.delete('/:roomId', validate(roomIdParamSchema), roomController.deleteRoom);
 router.use('/:roomId/messages', messageRoutes);
 
 module.exports = router;

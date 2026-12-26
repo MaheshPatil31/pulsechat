@@ -80,6 +80,27 @@ const leaveRoom = async (req, res, next) => {
   }
 };
 
+const deleteRoom = async (req, res, next) => {
+  try {
+    const result = await roomService.deletePublicRoom(req.user.id, req.params.roomId);
+    await messageService.invalidateMessageCache(result.roomId);
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('room:deleted', {
+        roomId: result.roomId,
+        roomName: result.roomName,
+        deletedBy: req.user.id,
+      });
+      io.in(`room:${result.roomId}`).socketsLeave(`room:${result.roomId}`);
+    }
+
+    res.json({ ok: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   createRoom,
   listPublic,
@@ -89,4 +110,5 @@ module.exports = {
   joinPrivateRoom,
   regenerateInviteCode,
   leaveRoom,
+  deleteRoom,
 };

@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import { API_URL, apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
+  AlertIcon,
   ArrowDownIcon,
   Avatar,
   BrandMark,
@@ -21,6 +22,7 @@ import {
   SendIcon,
   SparkleIcon,
   TimerIcon,
+  TrashIcon,
 } from '../components/Icons';
 
 export default function ChatPage() {
@@ -52,6 +54,10 @@ export default function ChatPage() {
   // Pure UI state for collapsible sidebar panels and copy feedback
   const [sidebarPanel, setSidebarPanel] = useState(null);
   const [copiedCode, setCopiedCode] = useState(null);
+  const [roomToDelete, setRoomToDelete] = useState(null);
+  const [deletingRoom, setDeletingRoom] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const [notice, setNotice] = useState(null);
 
   const socketRef = useRef(null);
   const activeRoomRef = useRef(null);
@@ -63,7 +69,14 @@ export default function ChatPage() {
   const autoScrollEnabledRef = useRef(true);
   const previousMessageCountRef = useRef(0);
   const copyTimerRef = useRef(null);
+  const noticeTimerRef = useRef(null);
   activeRoomRef.current = activeRoom;
+
+  const showNotice = (message) => {
+    setNotice(message);
+    clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 4000);
+  };
 
   const loadSidebar = async () => {
     const [myData, pubData, usrData, ephData] = await Promise.all([
@@ -91,7 +104,24 @@ export default function ChatPage() {
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+  useEffect(() => {
+    return () => {
+      clearTimeout(copyTimerRef.current);
+      clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!roomToDelete) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !deletingRoom) {
+        setRoomToDelete(null);
+        setDeleteError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [roomToDelete, deletingRoom]);
 
   useEffect(() => {
     loadSidebar();
@@ -166,6 +196,23 @@ export default function ChatPage() {
     socket.on('ephemeral:invited', ({ room }) => {
       setEphemeralRooms((prev) => (prev.some((r) => r._id === room._id) ? prev : [...prev, room]));
       socket.emit('ephemeral:join', { roomId: room._id });
+    });
+
+    socket.on('room:deleted', ({ roomId, roomName, deletedBy }) => {
+      setRooms((prev) => prev.filter((r) => r._id !== roomId));
+      setPublicRooms((prev) => prev.filter((r) => r._id !== roomId));
+      setRoomToDelete((prev) => (prev?._id === roomId ? null : prev));
+      if (activeRoomRef.current?._id === roomId) {
+        setActiveRoom(null);
+        setMessages([]);
+        setNextCursor(null);
+        setHasMore(false);
+        setTypingUsers({});
+        setHasNewMessages(false);
+        if (deletedBy !== user.id) {
+          showNotice(`Public room "#${roomName || 'room'}" was deleted by its creator.`);
+        }
+      }
     });
 
     return () => socket.disconnect();
@@ -275,6 +322,44 @@ export default function ChatPage() {
     socketRef.current?.emit('room:join', { roomId });
     await loadSidebar();
     selectRoom(room);
+  };
+
+  const openDeleteModal = (room) => {
+    if (!room || room.type !== 'public' || !isRoomOwner(room)) return;
+    setDeleteError(null);
+    setRoomToDelete(room);
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingRoom) return;
+    setRoomToDelete(null);
+    setDeleteError(null);
+  };
+
+  const handleConfirmDeleteRoom = async () => {
+    if (!roomToDelete || deletingRoom) return;
+    setDeletingRoom(true);
+    setDeleteError(null);
+    const target = roomToDelete;
+    try {
+      await apiFetch(`/api/rooms/${target._id}`, { method: 'DELETE' });
+      setRooms((prev) => prev.filter((r) => r._id !== target._id));
+      setPublicRooms((prev) => prev.filter((r) => r._id !== target._id));
+      if (activeRoomRef.current?._id === target._id) {
+        setActiveRoom(null);
+        setMessages([]);
+        setNextCursor(null);
+        setHasMore(false);
+        setTypingUsers({});
+        setHasNewMessages(false);
+      }
+      setRoomToDelete(null);
+      showNotice(`Deleted "#${target.name}" and all chats inside it.`);
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete room');
+    } finally {
+      setDeletingRoom(false);
+    }
   };
 
   const handleStartDm = async (targetUserId) => {
@@ -785,26 +870,45 @@ export default function ChatPage() {
               <div className="space-y-0.5">
                 {rooms.map((r) => {
                   const isActive = activeRoom?._id === r._id;
+                  const canDelete = r.type === 'public' && isRoomOwner(r);
                   return (
-                    <button
+                    <div
                       key={r._id}
-                      onClick={() => selectRoom(r)}
-                      className={`room-button flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                      className={`group flex items-center gap-1 rounded-xl transition ${
                         isActive
                           ? 'bg-indigo-500/18 font-medium text-white ring-1 ring-inset ring-indigo-400/35'
                           : 'text-slate-300 hover:bg-white/[0.045] hover:text-white'
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        {renderRoomGlyph(r, isActive)}
-                        <span className="truncate">{getRoomLabel(r)}</span>
-                      </span>
-                      {r.unreadCount > 0 && (
-                        <span className="shrink-0 rounded-full bg-indigo-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-sm shadow-indigo-950/60">
-                          {r.unreadCount}
+                      <button
+                        type="button"
+                        onClick={() => selectRoom(r)}
+                        className="room-button flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          {renderRoomGlyph(r, isActive)}
+                          <span className="truncate">{getRoomLabel(r)}</span>
                         </span>
+                        {r.unreadCount > 0 && (
+                          <span className="shrink-0 rounded-full bg-indigo-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-sm shadow-indigo-950/60">
+                            {r.unreadCount}
+                          </span>
+                        )}
+                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => openDeleteModal(r)}
+                          title="Delete public room"
+                          aria-label={`Delete ${r.name}`}
+                          className={`mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300 focus:opacity-100 ${
+                            isActive ? 'opacity-80' : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -832,12 +936,25 @@ export default function ChatPage() {
                       <HashIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                       <span className="truncate">{pr.name}</span>
                     </span>
-                    <button
-                      onClick={() => handleJoinPublic(pr._id)}
-                      className="shrink-0 rounded-lg border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-semibold text-indigo-300 transition hover:bg-indigo-500/25 hover:text-white"
-                    >
-                      Join
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isRoomOwner(pr) && (
+                        <button
+                          type="button"
+                          onClick={() => openDeleteModal(pr)}
+                          title="Delete public room"
+                          aria-label={`Delete ${pr.name}`}
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 focus:opacity-100 group-hover:opacity-100"
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleJoinPublic(pr._id)}
+                        className="shrink-0 rounded-lg border border-indigo-400/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-semibold text-indigo-300 transition hover:bg-indigo-500/25 hover:text-white"
+                      >
+                        Join
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1041,6 +1158,17 @@ export default function ChatPage() {
                       {revealingCode ? 'Generating...' : 'Share code'}
                     </button>
                   )
+                )}
+
+                {activeRoom.type === 'public' && isRoomOwner(activeRoom) && (
+                  <button
+                    type="button"
+                    onClick={() => openDeleteModal(activeRoom)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 transition hover:border-rose-400/45 hover:bg-rose-500/20 hover:text-white"
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                    Delete room
+                  </button>
                 )}
 
                 {activeRoom.type === 'ephemeral' ? (
@@ -1285,6 +1413,82 @@ export default function ChatPage() {
           </>
         )}
       </main>
+
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-panel-in fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-white/10 bg-[#121622]/95 px-3.5 py-2.5 text-xs font-medium text-slate-200 shadow-2xl backdrop-blur-xl"
+        >
+          <AlertIcon className="h-4 w-4 shrink-0 text-indigo-300" />
+          <span className="min-w-0 flex-1">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notification"
+            className="text-slate-400 transition hover:text-white"
+          >
+            <CloseIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {roomToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-room-title"
+          onClick={closeDeleteModal}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060c]/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-panel-in w-full max-w-md rounded-2xl border border-white/10 bg-[#101420] p-5 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-400/25 bg-rose-500/15 text-rose-300">
+                <TrashIcon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="delete-room-title" className="text-base font-semibold text-white">
+                  Delete #{roomToDelete.name}?
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                  This will permanently delete this public room along with all chats inside it for
+                  every member. This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                <AlertIcon className="h-4 w-4 shrink-0 text-rose-300" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeDeleteModal}
+                disabled={deletingRoom}
+                className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.08] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRoom}
+                disabled={deletingRoom}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-rose-950/50 transition hover:bg-rose-500 disabled:opacity-50"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                {deletingRoom ? 'Deleting...' : 'Delete room'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
