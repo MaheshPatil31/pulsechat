@@ -1023,7 +1023,7 @@ export default function ChatPage() {
       </aside>
 
       {/* Main chat */}
-      <main className="chat-main chat-canvas flex min-w-0 flex-1 flex-col">
+      <main className="chat-main chat-canvas flex min-h-0 min-w-0 flex-1 flex-col">
         {!activeRoom && (
           <div className="mobile-topbar">
             <button
@@ -1244,10 +1244,11 @@ export default function ChatPage() {
               >
                 <div className="mx-auto flex min-h-full max-w-4xl flex-col">
                   {hasMore && (
-                    <div className="mb-5 text-center">
+                    <div className="pointer-events-none sticky top-0 z-10 mb-5 flex shrink-0 justify-center">
                       <button
+                        type="button"
                         onClick={loadOlder}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
+                        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#121622]/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-white/25 hover:bg-[#1a2033] hover:text-white"
                       >
                         Load older messages
                       </button>
@@ -1368,7 +1369,12 @@ export default function ChatPage() {
             </div>
 
             {/* Typing indicator */}
-            <div className="typing-indicator px-6 text-xs text-slate-400" aria-live="polite">
+            <div
+              className={`typing-indicator px-6 text-xs text-slate-400 ${
+                typingList.length > 0 ? 'py-1.5' : ''
+              }`}
+              aria-live="polite"
+            >
               <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
                 {typingList.length > 0 && (
                   <>

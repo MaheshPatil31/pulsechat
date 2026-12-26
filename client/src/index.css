@@ -166,7 +166,6 @@ button:disabled {
 /* Typing indicator dots */
 .typing-indicator {
   display: flex;
-  min-height: 26px;
   align-items: center;
 }
 
@@ -297,7 +296,7 @@ button:disabled {
   }
 
   .chat-messages {
-    padding: 16px 12px;
+    padding: 12px 12px;
   }
 
   .typing-indicator {
